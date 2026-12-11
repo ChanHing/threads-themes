@@ -419,8 +419,11 @@
         }
       }
 
+      // Any element carrying an action aria-label is a button (Threads also
+      // renders some as plain divs) — strip it from the body text regardless
+      // of tag; otherwise 表示心動59-style labels leak into the mail body.
+      if (STRIP_BTN_ARIA_RE.test(aria)) return true;
       if (tag === 'BUTTON' || node.getAttribute('role') === 'button') {
-        if (STRIP_BTN_ARIA_RE.test(aria)) return true;
         const text = getPlainTextWithoutSvg(node);
         if (STRIP_BTN_TEXT_RE.test(text)) return true;
       }
