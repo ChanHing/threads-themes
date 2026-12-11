@@ -141,6 +141,23 @@
       }
     }
 
+    // Loose fallback: some renderers nest the action bar inside another
+    // pressable container, so isOwnedBy() filtered the like button out. Scan
+    // the whole card once more without that filter when it's still missing.
+    if (!result.likeBtn) {
+      const loose = Array.from(
+        container.querySelectorAll('button, [role="button"], [aria-label]')
+      );
+      for (const btn of loose) {
+        const label = getSvgActionLabel(btn);
+        if (label && /^(Like|Unlike|讚|取消讚|喜歡|收回讚|Heart|Love)/i.test(label)) {
+          result.likeBtn = btn;
+          result.likeCount = getButtonNumericText(btn);
+          break;
+        }
+      }
+    }
+
     return result;
   }
 
@@ -982,7 +999,22 @@
       actionType === 'repost' ? actions.repostBtn :
       actionType === 'reply' ? actions.replyBtn : null;
 
-    if (!btn) return { ok: false, reason: 'not-found' };
+    if (!btn) {
+      // Diagnostic: dump every action label inside the card so the real
+      // button text can be seen in DevTools console when this fires.
+      const labels = Array.from(
+        container.querySelectorAll('button, [role="button"], [aria-label]')
+      )
+        .map((b) => (b.getAttribute('aria-label') || b.textContent || '').trim())
+        .filter(Boolean);
+      console.error('[threads-themes] action not found', {
+        postId,
+        actionType,
+        containerFound: Boolean(container),
+        labels
+      });
+      return { ok: false, reason: 'not-found' };
+    }
 
     btn.click();
     return { ok: true };
