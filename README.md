@@ -5,9 +5,14 @@
 - 下載：[最新版本](https://github.com/letaidowaht/threads-themes/releases/latest)
 - 安裝頁：GitHub Pages（由 `pages.yml` 部署）
 
+## 文件
+
+- [彈出視窗（popup）說明](docs/popup.md)：每個選項的作用、設定怎麼傳到頁面、已知問題
+
 ## 專案結構
 
 ```
+docs/                        文件（例如 popup 說明與截圖）
 threads-outlook-extension/   擴充套件原始碼（在 Chrome 選「載入未封裝項目」時選這個資料夾）
 site/                        安裝說明頁（GitHub Pages）
 scripts/                     npm 腳本：檢查、打包、同步版本號（只用 Node 內建模組，不需要安裝套件）
