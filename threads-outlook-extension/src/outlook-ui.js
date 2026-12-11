@@ -555,7 +555,15 @@
         this._emptyReplyRetries = { postId, count: 0 };
       }
       const state = this._emptyReplyRetries;
-      if (state.count >= 4) return;
+      if (state.count >= 4) {
+        // Out of retries: drop the "loading" state so the pane shows the
+        // empty-replies message instead of loading forever.
+        if (!state.done) {
+          state.done = true;
+          this.renderReadingPane();
+        }
+        return;
+      }
       state.count += 1;
       setTimeout(() => {
         if (
@@ -1942,7 +1950,7 @@
       // Still "loading" while the empty-replies retry loop is pending, so the
       // pane shows the loading message instead of a premature empty state.
       const isLoadingReplies = this.loadingRepliesId === post.id ||
-        (isRepliesOpen && !replies.length && this._emptyReplyRetries?.postId === post.id);
+        (isRepliesOpen && !replies.length && this._emptyReplyRetries?.postId === post.id && !this._emptyReplyRetries.done);
 
       const replySig = isRepliesOpen
         ? replies.map((r) => `${r.id}:${r.replyDepth}:${r.likeCount}:${r.isLiked}:${r.hasExpandReplies}:${r.linkCards?.length || 0}`).join('|')
@@ -1970,6 +1978,12 @@
         isRepliesOpen
       ].join('§');
       const repliesFp = isRepliesOpen ? `${isLoadingReplies ? 'L' : ''}${replySig}` : '';
+
+      // The mail view is tracked by the two layers above; still move
+      // _lastReadingFp off the previous screen's value, or returning to that
+      // screen (close-reading -> 'empty', new-mail -> 'rail:compose') would be
+      // skipped as "unchanged".
+      this._lastReadingFp = 'mail';
 
       if (this._lastMainFp === mainFp) {
         if (this._lastRepliesFp === repliesFp) return;

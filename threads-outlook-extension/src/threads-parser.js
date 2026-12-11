@@ -1088,10 +1088,11 @@
 
   function loadMoreReplies() {
     const moreBtn = findMoreRepliesButton();
-    if (!moreBtn) return false;
-    moreBtn.click();
+    if (moreBtn) moreBtn.click();
+    // Always scroll as before: Threads also lazy-loads replies on scroll when
+    // there is no "顯示更多回覆" button.
     triggerFeedScrollLoad();
-    return true;
+    return Boolean(moreBtn);
   }
 
   function getLiveVideo(videoKey) {
