@@ -1,6 +1,6 @@
 {
   "name": "threads-themes",
-  "version": "1.2.5",
+  "version": "1.2.6",
   "private": true,
   "description": "Chrome / Edge extension that re-skins Threads as an Outlook (dark) or Gmail (light) mailbox.",
   "type": "module",
