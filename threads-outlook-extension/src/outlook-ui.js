@@ -210,8 +210,24 @@
       this._lastScrollTrigger = 0;
       this._lastReadingFp = '';
       this._lastListFp = '';
+      // Reading pane is rendered in two layers (main card / replies slot) so
+      // streamed-in replies only patch the slot instead of rewriting the pane.
+      this._lastMainFp = '';
+      this._lastRepliesFp = '';
+      // Auto-load of the native "顯示更多回覆" button, keyed by post id.
+      this._autoMorePostId = null;
+      this._autoMoreAttempts = 0;
+      // Bounded retry state for threads that opened but scraped zero replies.
+      this._emptyReplyRetries = null;
       this._boundKeydown = this.handleKeydown.bind(this);
       this._boundDocClick = this.handleDocClick.bind(this);
+    }
+
+    // Invalidate the two-layer fingerprints (called when leaving the mail view
+    // so the next mail re-renders from scratch instead of patching a stale slot).
+    _invalidateReadingLayers() {
+      this._lastMainFp = '';
+      this._lastRepliesFp = '';
     }
 
     mount() {
@@ -447,7 +463,33 @@
             if (this.loadingRepliesId === mergedMain.id) {
               this.loadingRepliesId = null;
             }
+            if (scraped.replies.length && this._emptyReplyRetries?.postId === scraped.mainPost.id) {
+              this._emptyReplyRetries = null;
+            }
             readingChanged = true;
+          }
+
+          // Auto-load the remaining replies: once a thread is opened, tap the
+          // native "顯示更多回覆" button for the user — no manual "載入更多回覆".
+          if (
+            this._autoMorePostId !== scraped.mainPost.id &&
+            this.expandedRepliesIds.has(scraped.mainPost.id)
+          ) {
+            this._autoMorePostId = scraped.mainPost.id;
+            this._autoMoreAttempts = 0;
+            this._autoLoadMoreReplies(scraped.mainPost.id);
+          }
+
+          // Self-heal: an open thread that reports replies but scraped none
+          // usually means the replies weren't in the DOM yet at scrape time —
+          // retry instead of leaving the "目前尚無可顯示的回覆內容" state up.
+          if (
+            this.expandedRepliesIds.has(scraped.mainPost.id) &&
+            !scraped.replies.length &&
+            scraped.mainPost.replyCount > 0 &&
+            this.selectedPostId === scraped.mainPost.id
+          ) {
+            this._retryEmptyReplies(scraped.mainPost.id);
           }
         }
       } else if (scraped.mode === 'feed') {
@@ -484,6 +526,54 @@
           this.renderReadingPane();
         }
       }
+    }
+
+    // Click Threads' native "顯示更多回覆" button on its own a moment after the
+    // detail page settles, so all replies stream in without a manual tap.
+    // Retries briefly in case the button renders after the first scrape.
+    _autoLoadMoreReplies(postId) {
+      if (
+        this._autoMorePostId !== postId ||
+        this.selectedPostId !== postId ||
+        !this.expandedRepliesIds.has(postId)
+      ) return;
+      if (window.TO_PARSER?.hasMoreRepliesButton()) {
+        window.TO_PARSER.loadMoreReplies();
+        this.showToast('正在自動載入更多回覆…');
+        return;
+      }
+      if (++this._autoMoreAttempts < 3) {
+        setTimeout(() => this._autoLoadMoreReplies(postId), 1200);
+      }
+    }
+
+    // Bounded retry for a thread that opened but scraped zero replies: Threads
+    // often renders the replies a moment after the first scrape lands, so
+    // re-scrape a few times before showing the empty state.
+    _retryEmptyReplies(postId) {
+      if (!this._emptyReplyRetries || this._emptyReplyRetries.postId !== postId) {
+        this._emptyReplyRetries = { postId, count: 0 };
+      }
+      const state = this._emptyReplyRetries;
+      if (state.count >= 4) {
+        // Out of retries: drop the "loading" state so the pane shows the
+        // empty-replies message instead of loading forever.
+        if (!state.done) {
+          state.done = true;
+          this.renderReadingPane();
+        }
+        return;
+      }
+      state.count += 1;
+      setTimeout(() => {
+        if (
+          this.selectedPostId === postId &&
+          this.expandedRepliesIds.has(postId) &&
+          !(this.repliesByPostId.get(postId) || []).length
+        ) {
+          window.TO_CONTENT?.forceRescrape();
+        }
+      }, 1200 * state.count);
     }
 
     isGmail() {
@@ -780,6 +870,8 @@
       this.activeRail = 'mail';
       this.selectedPostId = postId;
       this.readIds.add(postId);
+      this._autoMorePostId = null;
+      this._autoMoreAttempts = 0;
       this.renderRail();
       this.renderFolders();
       this.renderRibbon();
@@ -1237,6 +1329,7 @@
       if (!this.root) return;
       this._lastReadingFp = '';
       this._lastListFp = '';
+      this._invalidateReadingLayers();
       const searchInput = this.root.querySelector('.to-search-input');
       if (searchInput) {
         searchInput.placeholder = this.isGmail() ? '搜尋郵件' : '搜尋郵件、寄件者或主題...';
@@ -1665,6 +1758,7 @@
         const fp = 'rail:calendar';
         if (this._lastReadingFp === fp) return;
         this._lastReadingFp = fp;
+        this._invalidateReadingLayers();
         this.stopActiveLiveVideo();
         pane.classList.remove('empty-wallpaper');
         const items = window.TO_FAKE_CALENDAR || [];
@@ -1694,6 +1788,7 @@
         const fp = 'rail:compose';
         if (this._lastReadingFp === fp) return;
         this._lastReadingFp = fp;
+        this._invalidateReadingLayers();
         this.stopActiveLiveVideo();
         pane.classList.remove('empty-wallpaper');
         pane.innerHTML = `
@@ -1721,6 +1816,7 @@
         const fp = item ? `side:${JSON.stringify(item)}` : 'empty';
         if (this._lastReadingFp === fp) return;
         this._lastReadingFp = fp;
+        this._invalidateReadingLayers();
         this.stopActiveLiveVideo();
         if (!item) {
           pane.classList.add('empty-wallpaper');
@@ -1777,6 +1873,7 @@
         const fp = 'empty';
         if (this._lastReadingFp === fp) return;
         this._lastReadingFp = fp;
+        this._invalidateReadingLayers();
         this.stopActiveLiveVideo();
         pane.classList.add('empty-wallpaper');
         pane.innerHTML = '';
@@ -1790,6 +1887,7 @@
         const fp = `boss:${post.id}:${recipient}`;
         if (this._lastReadingFp === fp) return;
         this._lastReadingFp = fp;
+        this._invalidateReadingLayers();
         this.stopActiveLiveVideo();
         pane.classList.remove('empty-wallpaper');
         pane.innerHTML = `
@@ -1849,12 +1947,19 @@
       const isFlagged = this.flaggedIds.has(post.id);
       const replies = this.repliesByPostId.get(post.id) || [];
       const isRepliesOpen = this.expandedRepliesIds.has(post.id);
-      const isLoadingReplies = this.loadingRepliesId === post.id;
+      // Still "loading" while the empty-replies retry loop is pending, so the
+      // pane shows the loading message instead of a premature empty state.
+      const isLoadingReplies = this.loadingRepliesId === post.id ||
+        (isRepliesOpen && !replies.length && this._emptyReplyRetries?.postId === post.id && !this._emptyReplyRetries.done);
 
       const replySig = isRepliesOpen
         ? replies.map((r) => `${r.id}:${r.replyDepth}:${r.likeCount}:${r.isLiked}:${r.hasExpandReplies}:${r.linkCards?.length || 0}`).join('|')
         : '';
-      const readingFp = [
+      // Two-layer fingerprint: the main card and the replies slot change on
+      // different schedules. While Threads streams replies in batches, only
+      // the slot is patched — rewriting the whole pane on every pass was the
+      // visible flicker.
+      const mainFp = [
         post.id,
         subject,
         recipient,
@@ -1870,13 +1975,31 @@
         this.settings.hoverPeek,
         isSummaryOpen,
         isFlagged,
-        isRepliesOpen,
-        isLoadingReplies,
-        replySig
+        isRepliesOpen
       ].join('§');
+      const repliesFp = isRepliesOpen ? `${isLoadingReplies ? 'L' : ''}${replySig}` : '';
 
-      if (this._lastReadingFp === readingFp) return;
-      this._lastReadingFp = readingFp;
+      // The mail view is tracked by the two layers above; still move
+      // _lastReadingFp off the previous screen's value, or returning to that
+      // screen (close-reading -> 'empty', new-mail -> 'rail:compose') would be
+      // skipped as "unchanged".
+      this._lastReadingFp = 'mail';
+
+      if (this._lastMainFp === mainFp) {
+        if (this._lastRepliesFp === repliesFp) return;
+        // Only the replies changed: patch the slot in place, keep scroll.
+        this._lastRepliesFp = repliesFp;
+        const scrollEl = pane.querySelector('.to-reading-scroll');
+        const prevTop = scrollEl ? scrollEl.scrollTop : 0;
+        const slot = pane.querySelector('#to-replies-slot');
+        if (slot) {
+          setHtml(slot, this.renderRepliesHtml(replies, isLoadingReplies, isRevealed, post.id));
+        }
+        if (scrollEl) scrollEl.scrollTop = prevTop;
+        return;
+      }
+      this._lastMainFp = mainFp;
+      this._lastRepliesFp = repliesFp;
       pane.classList.remove('empty-wallpaper');
 
       const prevReadingScrollEl = pane.querySelector('.to-reading-scroll');
@@ -2015,7 +2138,7 @@
               </div>
             </div>
 
-            ${isRepliesOpen ? this.renderRepliesHtml(replies, isLoadingReplies, isRevealed, post.id) : ''}
+            ${isRepliesOpen ? `<div id="to-replies-slot">${this.renderRepliesHtml(replies, isLoadingReplies, isRevealed, post.id)}</div>` : ''}
           </div>
         </div>
       `;

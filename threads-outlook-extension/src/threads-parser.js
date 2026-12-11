@@ -1074,18 +1074,25 @@
     return { ok: false };
   }
 
-  function loadMoreReplies() {
+  const MORE_REPLIES_RE = /^(顯示更多回覆|查看其他回覆|View more replies|Show more replies|Load more replies)/i;
+
+  function findMoreRepliesButton() {
     const candidates = Array.from(document.querySelectorAll('button, [role="button"], a'))
       .filter((el) => !el.closest('#to-outlook-root'));
-    const moreBtn = candidates.find((el) => {
-      const txt = (el.innerText || el.textContent || '').trim();
-      return /^(顯示更多回覆|查看其他回覆|View more replies|Show more replies|Load more replies)/i.test(txt);
-    });
-    if (moreBtn) {
-      moreBtn.click();
-    }
+    return candidates.find((el) => MORE_REPLIES_RE.test((el.innerText || el.textContent || '').trim())) || null;
+  }
+
+  function hasMoreRepliesButton() {
+    return Boolean(findMoreRepliesButton());
+  }
+
+  function loadMoreReplies() {
+    const moreBtn = findMoreRepliesButton();
+    if (moreBtn) moreBtn.click();
+    // Always scroll as before: Threads also lazy-loads replies on scroll when
+    // there is no "顯示更多回覆" button.
     triggerFeedScrollLoad();
-    return true;
+    return Boolean(moreBtn);
   }
 
   function getLiveVideo(videoKey) {
@@ -1115,6 +1122,7 @@
     triggerAction,
     triggerExpandSubReplies,
     loadMoreReplies,
+    hasMoreRepliesButton,
     navigateToPostDetail,
     navigateBackToFeed,
     navigateToHomeFeed,
