@@ -1,0 +1,70 @@
+name: Release
+
+# Every push to main is checked and built. If package.json carries a version
+# that has no GitHub Release yet, a release v<version> is created automatically
+# with the packaged zip attached. Bump with: npm run release:patch && npm run deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # full history + tags for release notes
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check extension
+        run: npm run check
+
+      - name: Build package
+        run: npm run build
+
+      - name: Read version
+        id: meta
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Check for existing release
+        id: exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v${{ steps.meta.outputs.version }}" >/dev/null 2>&1; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "Release v${{ steps.meta.outputs.version }} already exists; nothing to publish."
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create release
+        if: steps.exists.outputs.found == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="v${{ steps.meta.outputs.version }}"
+          # Uses the tag pushed by `npm version` if present, otherwise tags this commit.
+          gh release create "$v" \
+            dist/threads-themes-$v.zip \
+            dist/threads-themes.zip \
+            --target "${{ github.sha }}" \
+            --title "$v" \
+            --generate-notes
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: threads-themes-v${{ steps.meta.outputs.version }}
+          path: dist/*.zip
+          if-no-files-found: error

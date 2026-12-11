@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches-ignore: [main] # main is covered by release.yml
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # No npm dependencies: the scripts only use Node built-ins, so there is no install step.
+      - name: Check extension
+        run: npm run check
+
+      - name: Build package
+        run: npm run build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: threads-themes-${{ github.sha }}
+          path: dist/*.zip
+          if-no-files-found: error

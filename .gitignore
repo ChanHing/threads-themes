@@ -1,0 +1,7 @@
+dist/
+node_modules/
+*.log
+.DS_Store
+Thumbs.db
+# local screenshots / scratch images (extension icons live in threads-outlook-extension/icons/)
+/*.png
