@@ -570,7 +570,12 @@
         cur = cur.parentElement;
       }
     }
-    return Array.from(cols).map((el) => ({ el, title: getColumnTitle(el) }));
+    // The single-column home's right sidebar (趨勢 / 追蹤建議) also scrolls and holds
+    // [data-pressable-container]: it is never a feed column.
+    const sidebarRoots = Object.values(findSidebarSections()).filter(Boolean);
+    return Array.from(cols)
+      .filter((el) => !sidebarRoots.some((r) => r.contains(el) || el.contains(r)))
+      .map((el) => ({ el, title: getColumnTitle(el) }));
   }
 
   function getColumnTitle(col) {
@@ -993,7 +998,10 @@
 
   function triggerFeedScrollLoad() {
     // Multi-column mode: window.scrollBy() does nothing, so scroll the main feed column.
-    const main = getMainFeedColumn();
+    // Like getTopLevelContainers(), only with two or more columns: a single column
+    // keeps the original window scroll.
+    const cols = getFeedColumns();
+    const main = cols.length > 1 ? getMainFeedColumn(cols) : null;
     if (main) {
       main.scrollBy({ top: Math.max(main.clientHeight * 1.4, 900), behavior: 'auto' });
       return;
