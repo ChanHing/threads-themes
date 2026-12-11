@@ -60,7 +60,7 @@ npm run build   # 輸出 dist/threads-themes-v<版本>.zip、dist/threads-themes
 - **渲染**：列表、資料夾這類會頻繁更新的區塊，用 `setHtml()`（內容沒變就跳過）或 `patchKeyedChildren()`（逐列更新），不要直接整塊重寫 `innerHTML`。每一列都要有穩定的 key（例如 `p:<postId>`）。
 - **安全**：從 Threads 抓到的文字，插入 HTML 之前一律先經過 `escapeHtml()`。
 - **主題**：Gmail 的樣式只寫在 `theme-gmail.css`，而且要用 `html.to-theme-gmail` 限定範圍。只屬於某個主題的元素，用 `.to-gm-only` 或 `.to-ol-only` 標記。
-- **Parser**：Threads 的 class 名稱常常變，請改用結構特徵判斷，例如 `[data-pressable-container]` 和 `/@user/post/ID` 連結。動態牆上的貼文一定有 `postHref`；右側欄（趨勢、追蹤建議）不能混進貼文列表。
+- **Parser**：Threads 的 class 名稱常常變，請改用結構特徵判斷，例如 `[data-pressable-container]` 和 `/@user/post/ID` 連結。動態牆上的貼文一定有 `postHref`；右側欄（趨勢、追蹤建議）不能混進貼文列表。首頁開了多個欄位（例如「為你推薦」＋「已儲存」）時，每欄在自己的捲動容器裡捲動，視窗本身不會捲動：只能抓主欄位的貼文，載入更多也要捲主欄位（見 `getMainFeedColumn()`）。
 - **新增設定**時，要同時更新三份 `DEFAULT_SETTINGS`（`background.js`、`content.js`、`popup/popup.js`）和 popup 的 UI。如果 `boot.js` 需要用到這個設定，也要寫進 `syncBootCache()`。
 - 新增檔案時，記得加進 `manifest.json`（`npm run check` 會檢查參照的檔案是否存在）。
 - UI 文字使用繁體中文。

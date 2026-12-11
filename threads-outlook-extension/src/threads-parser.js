@@ -551,10 +551,56 @@
     return rect.width >= 100 && rect.height >= 20;
   }
 
+  // Threads' multi-column home (e.g. "為你推薦" + "已儲存") puts each column in its
+  // own overflow container: the window itself no longer scrolls, and posts from
+  // the extra columns would otherwise leak into the inbox.
+  const MAIN_FEED_TITLE_RE = /^(為你推薦|追蹤中|首頁|For you|Following|Home)$/i;
+
+  function getFeedColumns() {
+    const cols = new Set();
+    for (const post of document.querySelectorAll('[data-pressable-container="true"]')) {
+      if (post.closest('#to-outlook-root')) continue;
+      let cur = post.parentElement;
+      while (cur && cur !== document.body && cur !== document.documentElement) {
+        const oy = getComputedStyle(cur).overflowY;
+        if ((oy === 'auto' || oy === 'scroll') && cur.scrollHeight > cur.clientHeight + 50) {
+          cols.add(cur);
+          break;
+        }
+        cur = cur.parentElement;
+      }
+    }
+    return Array.from(cols).map((el) => ({ el, title: getColumnTitle(el) }));
+  }
+
+  function getColumnTitle(col) {
+    let a = col.parentElement;
+    for (let depth = 0; a && a !== document.body && depth < 6; depth++, a = a.parentElement) {
+      const leaf = Array.from(a.querySelectorAll('span, div, h1, h2')).find((e) => {
+        if (col.contains(e) || e.children.length) return false;
+        const t = (e.textContent || '').trim();
+        return t.length > 0 && t.length < 20;
+      });
+      if (leaf) return leaf.textContent.trim();
+    }
+    return '';
+  }
+
+  function getMainFeedColumn(cols = getFeedColumns()) {
+    if (!cols.length) return null;
+    const main = cols.find((c) => MAIN_FEED_TITLE_RE.test(c.title));
+    if (main) return main.el;
+    // Fall back to the leftmost column.
+    return cols.sort((a, b) => a.el.getBoundingClientRect().left - b.el.getBoundingClientRect().left)[0].el;
+  }
+
   function getTopLevelContainers() {
     const all = Array.from(document.querySelectorAll('[data-pressable-container="true"]'));
+    const cols = isOnHomeFeed() ? getFeedColumns() : [];
+    const mainCol = cols.length > 1 ? getMainFeedColumn(cols) : null;
     return all.filter((el) => {
       if (el.closest('#to-outlook-root')) return false;
+      if (mainCol && !mainCol.contains(el)) return false;
       if (!isVisibleInActiveScreen(el)) return false;
       const parent = el.parentElement?.closest('[data-pressable-container="true"]');
       return !parent;
@@ -946,6 +992,12 @@
   }
 
   function triggerFeedScrollLoad() {
+    // Multi-column mode: window.scrollBy() does nothing, so scroll the main feed column.
+    const main = getMainFeedColumn();
+    if (main) {
+      main.scrollBy({ top: Math.max(main.clientHeight * 1.4, 900), behavior: 'auto' });
+      return;
+    }
     const step = Math.max(window.innerHeight * 1.4, 900);
     window.scrollBy({ top: step, behavior: 'auto' });
   }
