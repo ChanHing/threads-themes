@@ -111,8 +111,11 @@
       repostBtn: null
     };
 
-    const buttons = Array.from(container.querySelectorAll('[role="button"], button'))
-      .filter((b) => isOwnedBy(b, container));
+    // Threads sometimes renders action buttons as plain aria-label'd divs
+    // without role="button" — include those or likes/reposts go undetected.
+    const buttons = Array.from(
+      container.querySelectorAll('[role="button"], button, [aria-label]')
+    ).filter((b) => isOwnedBy(b, container));
 
     for (const btn of buttons) {
       const label = getSvgActionLabel(btn);
