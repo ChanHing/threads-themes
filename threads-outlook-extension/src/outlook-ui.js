@@ -203,6 +203,8 @@
       // Auto-load of the native "顯示更多回覆" button, keyed by post id.
       this._autoMorePostId = null;
       this._autoMoreAttempts = 0;
+      // Bounded retry state for threads that opened but scraped zero replies.
+      this._emptyReplyRetries = null;
       this._boundKeydown = this.handleKeydown.bind(this);
       this._boundDocClick = this.handleDocClick.bind(this);
     }
@@ -440,6 +442,9 @@
             if (this.loadingRepliesId === scraped.mainPost.id) {
               this.loadingRepliesId = null;
             }
+            if (scraped.replies.length && this._emptyReplyRetries?.postId === scraped.mainPost.id) {
+              this._emptyReplyRetries = null;
+            }
             readingChanged = true;
           }
 
@@ -452,6 +457,18 @@
             this._autoMorePostId = scraped.mainPost.id;
             this._autoMoreAttempts = 0;
             this._autoLoadMoreReplies(scraped.mainPost.id);
+          }
+
+          // Self-heal: an open thread that reports replies but scraped none
+          // usually means the replies weren't in the DOM yet at scrape time —
+          // retry instead of leaving the "目前尚無可顯示的回覆內容" state up.
+          if (
+            this.expandedRepliesIds.has(scraped.mainPost.id) &&
+            !scraped.replies.length &&
+            scraped.mainPost.replyCount > 0 &&
+            this.selectedPostId === scraped.mainPost.id
+          ) {
+            this._retryEmptyReplies(scraped.mainPost.id);
           }
         }
       } else if (scraped.mode === 'feed') {
@@ -504,6 +521,27 @@
       if (++this._autoMoreAttempts < 3) {
         setTimeout(() => this._autoLoadMoreReplies(postId), 1200);
       }
+    }
+
+    // Bounded retry for a thread that opened but scraped zero replies: Threads
+    // often renders the replies a moment after the first scrape lands, so
+    // re-scrape a few times before showing the empty state.
+    _retryEmptyReplies(postId) {
+      if (!this._emptyReplyRetries || this._emptyReplyRetries.postId !== postId) {
+        this._emptyReplyRetries = { postId, count: 0 };
+      }
+      const state = this._emptyReplyRetries;
+      if (state.count >= 4) return;
+      state.count += 1;
+      setTimeout(() => {
+        if (
+          this.selectedPostId === postId &&
+          this.expandedRepliesIds.has(postId) &&
+          !(this.repliesByPostId.get(postId) || []).length
+        ) {
+          window.TO_CONTENT?.forceRescrape();
+        }
+      }, 1200 * state.count);
     }
 
     isGmail() {
@@ -1833,7 +1871,10 @@
       const isFlagged = this.flaggedIds.has(post.id);
       const replies = this.repliesByPostId.get(post.id) || [];
       const isRepliesOpen = this.expandedRepliesIds.has(post.id);
-      const isLoadingReplies = this.loadingRepliesId === post.id;
+      // Still "loading" while the empty-replies retry loop is pending, so the
+      // pane shows the loading message instead of a premature empty state.
+      const isLoadingReplies = this.loadingRepliesId === post.id ||
+        (isRepliesOpen && !replies.length && this._emptyReplyRetries?.postId === post.id);
 
       const replySig = isRepliesOpen
         ? replies.map((r) => `${r.id}:${r.replyDepth}:${r.likeCount}:${r.isLiked}:${r.hasExpandReplies}:${r.linkCards?.length || 0}`).join('|')
