@@ -1,9 +1,10 @@
 name: CI
 
+# PRs into main: check + build. The "ci-check" job is a required status check
+# in main's branch protection. main itself is covered by release.yml (CI/CD).
 on:
-  push:
-    branches-ignore: [main] # main is covered by release.yml
   pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -14,7 +15,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
+  ci-check:
+    name: ci-check # keep in sync with the required check in branch protection
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
