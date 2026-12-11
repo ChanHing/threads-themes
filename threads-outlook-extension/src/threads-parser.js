@@ -122,18 +122,20 @@
       if (!label) continue;
       const countText = getButtonNumericText(btn);
 
-      if (/^(Like|Unlike|讚|取消讚|喜歡|收回讚)/i.test(label)) {
+      // Threads' zh variants: 讚 / 表示心動 (zh-TW) / 表示心动 (zh-CN);
+      // the count is appended directly (表示心動59).
+      if (/^(Like|Unlike|讚|取消讚|喜歡|收回讚|表示心動|表示心动|取消心動|取消心动|心動|心动)/i.test(label)) {
         result.likeBtn = btn;
         result.likeCount = countText;
         const svg = btn.querySelector('svg');
         const fill = svg ? getComputedStyle(svg).color : '';
         result.isLiked =
-          /^(Unlike|取消讚|收回讚)/i.test(label) ||
+          /^(Unlike|取消讚|收回讚|取消心動|取消心动)/i.test(label) ||
           /255,\s*(0|48),\s*(52|64)/.test(fill);
-      } else if (/^(Comment|Reply|留言|回覆)/i.test(label)) {
+      } else if (/^(Comment|Reply|留言|回覆|回复)/i.test(label)) {
         result.replyBtn = btn;
         result.replyCount = countText;
-      } else if (/^(Repost|Remove repost|轉發|移除轉發)/i.test(label)) {
+      } else if (/^(Repost|Remove repost|轉發|移除轉發|转发|移除转发)/i.test(label)) {
         result.repostBtn = btn;
         result.repostCount = countText;
       } else if (/^(Share|分享)/i.test(label)) {
@@ -150,7 +152,7 @@
       );
       for (const btn of loose) {
         const label = getSvgActionLabel(btn);
-        if (label && /^(Like|Unlike|讚|取消讚|喜歡|收回讚|Heart|Love)/i.test(label)) {
+        if (label && /^(Like|Unlike|讚|取消讚|喜歡|收回讚|表示心動|表示心动|取消心動|取消心动|心動|心动|Heart|Love)/i.test(label)) {
           result.likeBtn = btn;
           result.likeCount = getButtonNumericText(btn);
           break;
@@ -332,7 +334,7 @@
 
   const BLOCK_TAGS = new Set(['DIV', 'P', 'BR', 'LI', 'SECTION', 'ARTICLE', 'BLOCKQUOTE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
 
-  const STRIP_BTN_ARIA_RE = /^(Like|Unlike|Comment|Reply|Repost|Remove repost|Share|Save|Unsave|Bookmark|More|Audio|Mute|Unmute|讚|取消讚|留言|回覆|轉發|分享|儲存|已儲存|取消儲存|收藏|更多|翻譯|Translate|See translation|See original|查看翻譯|顯示原文|顯示更多|See more)/i;
+  const STRIP_BTN_ARIA_RE = /^(Like|Unlike|Comment|Reply|Repost|Remove repost|Share|Save|Unsave|Bookmark|More|Audio|Mute|Unmute|讚|取消讚|留言|回覆|回复|轉發|移除轉發|转发|移除转发|分享|儲存|已儲存|取消儲存|收藏|更多|翻譯|Translate|See translation|See original|查看翻譯|顯示原文|顯示更多|See more|表示心動|表示心动|取消心動|取消心动|心動|心动)/i;
   const STRIP_BTN_TEXT_RE = /^(Translate|翻譯|查看翻譯|顯示原文|儲存|已儲存|取消儲存|收藏|讚|留言|回覆|轉發|分享|更多|Audio is muted|已靜音|Follow|追蹤|Following|追蹤中|AI\s*內容|AI\s*info|\d+\s*\/\s*\d+)$/i;
 
   function getPlainTextWithoutSvg(el) {
