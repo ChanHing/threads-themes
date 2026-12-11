@@ -542,9 +542,12 @@
       (quotedPost ? `Re: ${quotedPost.author}: ${quotedPost.bodyText}` : '') ||
       (media.images.length || media.videos.length ? '（此郵件包含多媒體附件）' : '點擊以檢視完整內容');
 
-    // Register every post (nested replies included) so likes / reposts on
-    // reply cards can find their DOM node too.
-    liveNodeMap.set(postId, container);
+    // Nested means a quoted post embedded in another card (replies are parsed
+    // as top-level posts). Don't register it: the quote box has no action bar
+    // and would overwrite the entry of that post's own card.
+    if (!isNested) {
+      liveNodeMap.set(postId, container);
+    }
 
     return {
       id: postId,
@@ -978,15 +981,19 @@
   // by its /@user/post/ID link instead of trusting the stale reference.
   function findPostContainerById(postId) {
     if (!postId || /[^\w-]/.test(postId)) return null;
-    const anchor = Array.from(document.querySelectorAll(`a[href*="/post/${postId}"]`))
-      .find((a) => !a.closest('#to-outlook-root'));
-    if (!anchor) return null;
-    let el = anchor.parentElement;
-    while (el && el !== document.body) {
-      if (el.dataset?.pressableContainer === 'true') return el;
-      el = el.parentElement;
+    const exact = new RegExp(`/post/${postId}(?:[/?#]|$)`);
+    const candidates = [];
+    for (const a of document.querySelectorAll(`a[href*="/post/${postId}"]`)) {
+      // Only the post's own timestamp link, not links to it from other posts.
+      if (a.closest('#to-outlook-root') || !a.querySelector('time')) continue;
+      if (!exact.test(a.getAttribute('href') || '')) continue;
+      const card = a.closest('[data-pressable-container="true"]');
+      // Skip quote boxes embedded in another card: they have no action bar.
+      if (!card || card.parentElement?.closest('[data-pressable-container="true"]')) continue;
+      candidates.push(card);
     }
-    return null;
+    // The detail page keeps the feed hidden in the DOM: prefer the visible card.
+    return candidates.find((c) => c.getClientRects().length > 0) || candidates[0] || null;
   }
 
   function triggerAction(postId, actionType) {
