@@ -230,7 +230,23 @@
       .filter((img) => isOwnedBy(img, container));
 
     for (const img of imgEls) {
-      const src = img.src || '';
+      // currentSrc is the URL the browser actually picked (srcset resolved);
+      // fall back to the raw attribute when the image hasn't loaded yet.
+      // srcset candidates are usually ordered by width, so the last one is
+      // the sharpest — prefer it over the low-res placeholder currentSrc may
+      // hold before the real load completes.
+      let src = img.currentSrc || img.src || '';
+      const srcset = (img.getAttribute('srcset') || '').trim();
+      if (srcset) {
+        const candidates = srcset
+          .split(',')
+          .map((part) => part.trim().split(/\s+/))
+          .filter((parts) => parts[0]);
+        if (candidates.length) {
+          const best = candidates[candidates.length - 1][0];
+          if (best && !src.startsWith('blob:')) src = best;
+        }
+      }
       if (!src || seenSrc.has(src) || videoThumbSrcs.has(src)) continue;
       if (authorAvatarSrc && src === authorAvatarSrc) continue;
 
