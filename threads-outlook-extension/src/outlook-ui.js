@@ -85,6 +85,9 @@
     return `${m}:${s}`;
   }
 
+  // sessionStorage key: id of the post we opened from the feed (see markOpenedFromFeed()).
+  const OPENED_FROM_FEED_KEY = 'to-opened-from-feed';
+
   const ICONS = {
     hamburger: `<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M2 3.5h12v1.2H2V3.5zm0 4h12v1.2H2V7.5zm0 4h12v1.2H2v-1.2z"/></svg>`,
     search: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.8"/><path d="M10.8 10.8L14 14"/></svg>`,
@@ -711,6 +714,7 @@
     goHomeFeed() {
       this.bossMode = false;
       this.navigatedDetailFromFeed = false;
+      try { sessionStorage.removeItem(OPENED_FROM_FEED_KEY); } catch (_) { /* storage blocked */ }
       this.loadingRepliesId = null;
       this.activeRail = 'mail';
       this.activeFolder = 'inbox';
@@ -908,10 +912,8 @@
         return;
       }
 
-      if (this.navigatedDetailFromFeed && window.TO_PARSER?.getPostDetailIdFromUrl() && postId !== this.selectedPostId) {
-        this.navigatedDetailFromFeed = false;
+      if (postId !== this.selectedPostId && this.returnToFeedIfOpened()) {
         this.loadingRepliesId = null;
-        window.TO_PARSER.navigateBackToFeed();
       }
 
       this.activeRail = 'mail';
@@ -943,16 +945,40 @@
       this.renderModal();
     }
 
+    // Remember that we opened this post from the feed. A full page load (when the
+    // post's node is gone) clears the in-memory flag, so keep the id in
+    // sessionStorage too.
+    markOpenedFromFeed(postId) {
+      this.navigatedDetailFromFeed = true;
+      try { sessionStorage.setItem(OPENED_FROM_FEED_KEY, postId); } catch (_) { /* storage blocked */ }
+    }
+
+    // Go back to the feed if we opened a post from it. With postId, only when that
+    // post is the one open. Returns true when it navigated.
+    returnToFeedIfOpened(postId = null) {
+      const detailId = window.TO_PARSER?.getPostDetailIdFromUrl() || null;
+      let storedId = '';
+      try { storedId = sessionStorage.getItem(OPENED_FROM_FEED_KEY) || ''; } catch (_) { /* storage blocked */ }
+      if (postId && detailId && detailId !== postId) return false;
+      const forget = () => {
+        this.navigatedDetailFromFeed = false;
+        try { sessionStorage.removeItem(OPENED_FROM_FEED_KEY); } catch (_) { /* storage blocked */ }
+      };
+      if (detailId && (this.navigatedDetailFromFeed || storedId === detailId)) {
+        forget();
+        window.TO_PARSER.navigateBackToFeed();
+        return true;
+      }
+      return false;
+    }
+
     // Open or close the reply thread of a feed post, like clicking 檢視回覆串.
     toggleReplies(postId) {
       const post = this.feedPosts.get(postId);
       if (!post) return;
       if (this.expandedRepliesIds.has(postId) && this.repliesByPostId.has(postId)) {
         this.expandedRepliesIds.delete(postId);
-        if (this.navigatedDetailFromFeed && window.TO_PARSER?.getPostDetailIdFromUrl() === postId) {
-          this.navigatedDetailFromFeed = false;
-          window.TO_PARSER.navigateBackToFeed();
-        }
+        this.returnToFeedIfOpened(postId);
         this.renderReadingPane();
         return;
       }
@@ -963,7 +989,7 @@
         return;
       }
       this.loadingRepliesId = postId;
-      this.navigatedDetailFromFeed = true;
+      this.markOpenedFromFeed(postId);
       this.renderReadingPane();
       window.TO_PARSER?.navigateToPostDetail(post);
       setTimeout(() => {
@@ -1106,10 +1132,7 @@
           this.selectPost(el.dataset.postId);
           break;
         case 'close-reading':
-          if (this.navigatedDetailFromFeed && window.TO_PARSER?.getPostDetailIdFromUrl()) {
-            this.navigatedDetailFromFeed = false;
-            window.TO_PARSER.navigateBackToFeed();
-          }
+          this.returnToFeedIfOpened();
           if (this.bossMode) this.bossSelectedId = null;
           else this.selectedPostId = null;
           this.renderRibbon();
@@ -1285,7 +1308,7 @@
           } else {
             const replyObj = Array.from(this.repliesByPostId.values()).flat().find((r) => r.id === replyId);
             if (replyObj) {
-              this.navigatedDetailFromFeed = true;
+              this.markOpenedFromFeed(replyObj.id);
               this.loadingRepliesId = replyObj.id;
               this.selectedPostId = replyObj.id;
               window.TO_PARSER?.navigateToPostDetail(replyObj);
@@ -1305,7 +1328,7 @@
             setTimeout(() => window.TO_CONTENT?.forceRescrape(), 1300);
             return;
           }
-          this.navigatedDetailFromFeed = true;
+          this.markOpenedFromFeed(replyObj.id);
           this.loadingRepliesId = replyObj.id;
           this.selectedPostId = replyObj.id;
           window.TO_PARSER?.navigateToPostDetail(replyObj);
