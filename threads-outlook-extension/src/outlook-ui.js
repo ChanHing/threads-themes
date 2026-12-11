@@ -242,6 +242,13 @@
       this.bindStaticEvents();
       document.addEventListener('keydown', this._boundKeydown, true);
       document.addEventListener('click', this._boundDocClick, true);
+      // Failed media loads (expired CDN URLs etc.) degrade to a placeholder
+      // instead of a broken-image icon. error events don't bubble, so this
+      // must be captured at the root.
+      this._boundImgError = (e) => {
+        if (e.target?.tagName === 'IMG') e.target.classList.add('to-img-error');
+      };
+      this.root.addEventListener('error', this._boundImgError, true);
       this.renderAll();
     }
 
