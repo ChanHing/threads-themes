@@ -208,6 +208,7 @@
       this.activeLiveVideo = null;
 
       this._lastScrollTrigger = 0;
+      this._autoLoadMisses = 0;
       this._lastReadingFp = '';
       this._lastListFp = '';
       // Reading pane is rendered in two layers (main card / replies slot) so
@@ -327,13 +328,9 @@
 
       const listScroll = this.root.querySelector('#to-list-scroll');
       listScroll.addEventListener('scroll', () => {
-        if (this.bossMode || this.activeRail !== 'mail') return;
-        const nearBottom = listScroll.scrollTop + listScroll.clientHeight >= listScroll.scrollHeight - 260;
-        const now = Date.now();
-        if (nearBottom && now - this._lastScrollTrigger > 1600) {
-          this._lastScrollTrigger = now;
-          this.requestMoreFeedPosts();
-        }
+        // A user scroll gets another round of retries after the feed stopped growing.
+        this._autoLoadMisses = 0;
+        this.checkAutoLoad();
       });
 
       this.root.addEventListener('click', (e) => {
@@ -525,6 +522,8 @@
         if (readingChanged || (sideChanged && inSideFolder)) {
           this.renderReadingPane();
         }
+        // A list too short to scroll never fires a scroll event: start loading here.
+        if (listChanged) this.checkAutoLoad();
       }
     }
 
@@ -649,12 +648,35 @@
       this.showToast(this.bossMode ? '已切換至工作郵件檢視 (按 Esc 返回)' : '已返回郵件同步檢視');
     }
 
-    requestMoreFeedPosts() {
+    // Load more while the list is at (or near) its bottom. Called on scroll, after
+    // each load and after keyboard selection: a scroll event alone fires once, so
+    // a reader who stays at the bottom would otherwise get only one batch.
+    checkAutoLoad() {
+      if (!this.root || this.bossMode || this.activeRail !== 'mail' || this.loadingMore) return;
+      if (window.TO_PARSER && !window.TO_PARSER.isOnHomeFeed()) return;
+      // Stop after 3 loads in a row that added nothing (end of feed / no response).
+      if (this._autoLoadMisses >= 3) return;
+      const el = this.root.querySelector('#to-list-scroll');
+      if (!el) return;
+      // Preload while less than one screen (at least 600px) is left below, so the
+      // next batch is usually in before the reader reaches the last mail.
+      const preload = Math.max(600, el.clientHeight);
+      const nearBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - preload;
+      if (!nearBottom) return;
+      const now = Date.now();
+      if (now - this._lastScrollTrigger <= 1600) return;
+      this._lastScrollTrigger = now;
+      this.requestMoreFeedPosts({ auto: true });
+    }
+
+    requestMoreFeedPosts({ auto = false } = {}) {
       if (window.TO_PARSER && !window.TO_PARSER.isOnHomeFeed()) {
         this.goHomeFeed();
         return;
       }
       if (this.loadingMore) return;
+      if (!auto) this._autoLoadMisses = 0;
+      const countBefore = this.feedPosts.size;
       this.loadingMore = true;
       this.renderMailList();
       window.TO_PARSER?.triggerFeedScrollLoad();
@@ -663,6 +685,8 @@
           this.loadingMore = false;
           if (this.root) this.renderMailList();
         }
+        this._autoLoadMisses = this.feedPosts.size > countBefore ? 0 : this._autoLoadMisses + 1;
+        this.checkAutoLoad();
       }, 3200);
     }
 
@@ -851,6 +875,11 @@
       const idx = list.findIndex((p) => p.id === curId);
       const nextIdx = idx < 0 ? 0 : Math.max(0, Math.min(list.length - 1, idx + delta));
       this.selectPost(list[nextIdx].id);
+      // Keep the keyboard selection in view; at the end of the list this also
+      // reaches the bottom, so checkAutoLoad() fetches the next batch.
+      const row = this.root?.querySelector(`#to-list-scroll .to-mail-row[data-post-id="${CSS.escape(list[nextIdx].id)}"]`);
+      row?.scrollIntoView({ block: 'nearest' });
+      if (delta > 0) this.checkAutoLoad();
     }
 
     selectPost(postId) {
