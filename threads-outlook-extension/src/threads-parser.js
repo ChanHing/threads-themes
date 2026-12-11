@@ -520,9 +520,9 @@
       (quotedPost ? `Re: ${quotedPost.author}: ${quotedPost.bodyText}` : '') ||
       (media.images.length || media.videos.length ? '（此郵件包含多媒體附件）' : '點擊以檢視完整內容');
 
-    if (!isNested) {
-      liveNodeMap.set(postId, container);
-    }
+    // Register every post (nested replies included) so likes / reposts on
+    // reply cards can find their DOM node too.
+    liveNodeMap.set(postId, container);
 
     return {
       id: postId,
@@ -951,9 +951,27 @@
     };
   }
 
+  // liveNodeMap holds DOM references from scrape time; Threads' SPA re-render
+  // detaches them, which silently broke likes/reposts. Re-locate the post card
+  // by its /@user/post/ID link instead of trusting the stale reference.
+  function findPostContainerById(postId) {
+    if (!postId || /[^\w-]/.test(postId)) return null;
+    const anchor = Array.from(document.querySelectorAll(`a[href*="/post/${postId}"]`))
+      .find((a) => !a.closest('#to-outlook-root'));
+    if (!anchor) return null;
+    let el = anchor.parentElement;
+    while (el && el !== document.body) {
+      if (el.dataset?.pressableContainer === 'true') return el;
+      el = el.parentElement;
+    }
+    return null;
+  }
+
   function triggerAction(postId, actionType) {
-    const container = liveNodeMap.get(postId);
-    if (!container || !document.contains(container)) return { ok: false, reason: 'detached' };
+    let container = liveNodeMap.get(postId);
+    if (container && !document.contains(container)) container = null;
+    if (!container) container = findPostContainerById(postId);
+    if (!container) return { ok: false, reason: 'detached' };
 
     const actions = extractActions(container);
     const btn =
