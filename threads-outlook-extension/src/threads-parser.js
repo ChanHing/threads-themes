@@ -323,7 +323,8 @@
         return;
       }
       if (n.nodeType !== Node.ELEMENT_NODE) return;
-      const tag = n.tagName;
+      // SVG elements keep a lowercase tagName ("svg") in HTML documents.
+      const tag = n.tagName.toUpperCase();
       if (tag === 'SVG' || tag === 'STYLE' || tag === 'SCRIPT') return;
       if (n !== el && n.getAttribute('data-pressable-container') === 'true') return;
       for (const c of n.childNodes) walk(c);
@@ -341,7 +342,7 @@
       }
       if (node.nodeType !== Node.ELEMENT_NODE) return;
       if (node !== root && shouldSkip && shouldSkip(node)) return;
-      const tag = node.tagName;
+      const tag = node.tagName.toUpperCase();
       if (tag === 'SVG' || tag === 'STYLE' || tag === 'SCRIPT' || tag === 'VIDEO' || tag === 'AUDIO') return;
       if (tag === 'BR') {
         out += '\n';
@@ -364,7 +365,7 @@
     // algorithm on the detached clone, causing failed blob: requests on every scrape.
     const shouldSkip = (node) => {
       if (node.getAttribute('data-pressable-container') === 'true') return true;
-      const tag = node.tagName;
+      const tag = node.tagName.toUpperCase();
       if (tag === 'SVG' || tag === 'VIDEO' || tag === 'AUDIO') return true;
 
       const aria = (node.getAttribute('aria-label') || '').trim();
