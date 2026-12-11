@@ -241,6 +241,13 @@
       this.bindStaticEvents();
       document.addEventListener('keydown', this._boundKeydown, true);
       document.addEventListener('click', this._boundDocClick, true);
+      // Failed media loads (expired CDN URLs etc.) degrade to a placeholder
+      // instead of a broken-image icon. error events don't bubble, so this
+      // must be captured at the root.
+      this._boundImgError = (e) => {
+        if (e.target?.tagName === 'IMG') e.target.classList.add('to-img-error');
+      };
+      this.root.addEventListener('error', this._boundImgError, true);
       this.renderAll();
     }
 
@@ -1268,6 +1275,13 @@
           setTimeout(() => window.TO_CONTENT?.forceRescrape(), 700);
           setTimeout(() => window.TO_CONTENT?.forceRescrape(), 1700);
           break;
+        case 'open-video': {
+          // blob: src can't play outside Threads' page — open the native
+          // player there instead of a dead inline <video>.
+          const post = this.feedPosts.get(el.dataset.postId) || this.getSelectedPost();
+          if (post?.url) window.open(post.url, '_blank', 'noopener');
+          break;
+        }
         case 'copy-link': {
           const url = el.dataset.url;
           if (url && navigator.clipboard) {
@@ -2178,11 +2192,16 @@
 
       const vidHtml = (post.videos || []).map((v, idx) => {
         if (v.src && !v.isLiveStream) {
+          // Threads streams ordinary video via MSE (blob: src) which cannot
+          // play inside our injected <video>: render poster + a play entry
+          // that opens the native Threads player in a new tab instead.
           return `
-            <div class="to-media-item ${blurClass}"
-                 ${!isRevealed ? `data-action="toggle-reveal-media" data-post-id="${escapeHtml(revealId)}"` : ''}>
-              <video src="${escapeHtml(v.src)}" ${v.poster ? `poster="${escapeHtml(v.poster)}"` : ''} controls muted playsinline preload="metadata"></video>
-              ${!isRevealed ? `<div class="to-media-badge"><span>影片附件 #${idx + 1}（預設靜音）</span></div>` : ''}
+            <div class="to-media-item to-video-item ${blurClass}"
+                 data-action="open-video"
+                 data-post-id="${escapeHtml(post.id)}"
+                 title="在新分頁開啟 Threads 播放器">
+              <img src="${escapeHtml(v.poster || v.src)}" alt="影片附件 #${idx + 1}" loading="lazy" />
+              <div class="to-video-play"><svg width="44" height="44" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="rgba(0,0,0,0.55)"/><path d="M10 8.5v7l5.5-3.5z" fill="#fff"/></svg><span>播放影片</span></div>
             </div>
           `;
         }
