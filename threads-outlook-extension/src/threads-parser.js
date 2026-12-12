@@ -232,8 +232,7 @@
       .filter((img) => isOwnedBy(img, container));
 
     for (const img of imgEls) {
-      // currentSrc is the URL the browser actually picked from srcset.
-      const src = img.currentSrc || img.src || '';
+      const src = img.src || '';
       if (!src || seenSrc.has(src) || videoThumbSrcs.has(src)) continue;
       if (authorAvatarSrc && src === authorAvatarSrc) continue;
 
