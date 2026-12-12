@@ -172,6 +172,30 @@
     return minArea > 0 && overlapArea / minArea > 0.65;
   }
 
+  // Overlays drawn on a video (e.g. an Instagram watermark) sit in ancestors of
+  // the <video> that have the same size as it, often 10+ levels up.
+  function getVideoBox(video, container) {
+    const vRect = video.getBoundingClientRect();
+    let box = video.parentElement || video;
+    if (vRect.width < 20 || vRect.height < 20) return box;
+    for (let cur = video.parentElement; cur && cur !== container; cur = cur.parentElement) {
+      const r = cur.getBoundingClientRect();
+      if (Math.abs(r.width - vRect.width) > 4 || Math.abs(r.height - vRect.height) > 4) break;
+      box = cur;
+    }
+    return box;
+  }
+
+  function getVideoOverlayTexts(container) {
+    const texts = new Set();
+    for (const v of container.querySelectorAll('video')) {
+      if (!isOwnedBy(v, container)) continue;
+      const box = getVideoBox(v, container);
+      (box.innerText || '').split('\n').map((t) => t.trim()).filter(Boolean).forEach((t) => texts.add(t));
+    }
+    return texts;
+  }
+
   function extractMedia(container, authorAvatarSrc, postId, isNested) {
     const videos = [];
     const images = [];
@@ -261,6 +285,9 @@
       const w = img.naturalWidth || img.width || 0;
       const h = img.naturalHeight || img.height || 0;
       if ((w > 0 && w < 44) && (h > 0 && h < 44)) continue;
+      // Inline GIF emoji in the text: a 200x200 GIPHY file shown at ~28px.
+      const shown = img.getBoundingClientRect();
+      if (shown.width > 0 && shown.width < 44 && shown.height > 0 && shown.height < 44) continue;
 
       seenSrc.add(src);
       images.push({ src, alt: img.alt || '' });
@@ -337,6 +364,25 @@
   const STRIP_BTN_ARIA_RE = /^(Like|Unlike|Comment|Reply|Repost|Remove repost|Share|Save|Unsave|Bookmark|More|Audio|Mute|Unmute|讚|取消讚|留言|回覆|回复|轉發|移除轉發|转发|移除转发|分享|儲存|已儲存|取消儲存|收藏|更多|翻譯|Translate|See translation|See original|查看翻譯|顯示原文|顯示更多|See more|表示心動|表示心动|取消心動|取消心动|心動|心动)/i;
   const STRIP_BTN_TEXT_RE = /^(Translate|翻譯|查看翻譯|顯示原文|儲存|已儲存|取消儲存|收藏|讚|留言|回覆|轉發|分享|更多|Audio is muted|已靜音|Follow|追蹤|Following|追蹤中|AI\s*內容|AI\s*info|\d+\s*\/\s*\d+)$/i;
 
+  const ACTION_LABEL_RE = /^(Like|Unlike|Comment|Reply|Repost|Remove repost|Share|讚|取消讚|收回讚|留言|回覆|轉發|移除轉發|分享)/i;
+  const LIKE_LABEL_RE = /^(Like|Unlike|讚|取消讚|收回讚)/i;
+
+  // The action bar is the row holding the like button. The post body ends there:
+  // after it come the counts ("1.4 萬") and, on the detail page, 排序 / 查看動態 /
+  // the reply box. Returns null when there is no like button.
+  function findActionBar(container) {
+    const buttons = Array.from(container.querySelectorAll('[role="button"], button'))
+      .filter((b) => isOwnedBy(b, container));
+    const likeBtn = buttons.find((b) => LIKE_LABEL_RE.test(getSvgActionLabel(b)));
+    if (!likeBtn) return null;
+    // The bar is the smallest ancestor that holds the like button and another action button.
+    for (let bar = likeBtn.parentElement; bar && bar !== container; bar = bar.parentElement) {
+      const hasOther = buttons.some((b) => b !== likeBtn && bar.contains(b) && ACTION_LABEL_RE.test(getSvgActionLabel(b)));
+      if (hasOther) return bar;
+    }
+    return likeBtn;
+  }
+
   function getPlainTextWithoutSvg(el) {
     let out = '';
     const walk = (n) => {
@@ -355,9 +401,16 @@
     return out.trim();
   }
 
-  function extractStructuredText(root, shouldSkip) {
+  // Ends the walk at stopAt: that node and everything after it are left out.
+  function extractStructuredText(root, shouldSkip, stopAt = null) {
     let out = '';
+    let stopped = false;
     function walk(node) {
+      if (stopped) return;
+      if (node === stopAt) {
+        stopped = true;
+        return;
+      }
       if (node.nodeType === Node.TEXT_NODE) {
         out += node.nodeValue || '';
         return;
@@ -374,6 +427,7 @@
       if (isBlock && out && !out.endsWith('\n')) out += '\n';
       for (const child of node.childNodes) {
         walk(child);
+        if (stopped) return;
       }
       if (isBlock && out && !out.endsWith('\n')) out += '\n';
     }
@@ -405,14 +459,22 @@
 
       if (tag === 'BUTTON' || node.getAttribute('role') === 'button') {
         if (STRIP_BTN_ARIA_RE.test(aria)) return true;
+        // Some buttons (e.g. like) are labelled only by their SVG <title>.
+        if (ACTION_LABEL_RE.test(getSvgActionLabel(node))) return true;
         const text = getPlainTextWithoutSvg(node);
         if (STRIP_BTN_TEXT_RE.test(text)) return true;
       }
 
+      // Thread-series pill ("1/2"): its parts are separate elements, so it would
+      // become three lines ("1", "/", "2") that the line filter below can't match.
+      if ((tag === 'DIV' || tag === 'SPAN') && /^\d+\s*\/\s*\d+$/.test((node.textContent || '').trim())) return true;
+
       return false;
     };
 
-    const rawText = extractStructuredText(container, shouldSkip).replace(/\u00A0/g, ' ');
+    // The body ends at the action bar (讚 / 留言 / 轉發 / 分享): the counts, and on the
+    // detail page 排序 / 查看動態 / the reply box, come after it.
+    const rawText = extractStructuredText(container, shouldSkip, findActionBar(container)).replace(/\u00A0/g, ' ');
     let lines = rawText
       .split('\n')
       .map((l) => l.trim())
@@ -446,11 +508,16 @@
     }
 
     // Filter out standalone noise lines (carousel counters, AI badge, bookmark label, trailing action counts)
+    // Counts are stored without spaces ("1.4萬") but rendered with one ("1.4 萬").
+    const noSpace = (t) => t.replace(/\s+/g, '');
     const trailingCounts = new Set(
-      [actionButtons.likeCount, actionButtons.replyCount, actionButtons.repostCount, actionButtons.shareCount].filter(Boolean)
+      [actionButtons.likeCount, actionButtons.replyCount, actionButtons.repostCount, actionButtons.shareCount].filter(Boolean).map(noSpace)
     );
+    // Text drawn on top of a video (e.g. an Instagram watermark) isn't part of the post.
+    const overlayTexts = getVideoOverlayTexts(container);
     lines = lines.filter((line) => !/^(儲存|已儲存|AI\s*內容|AI\s*info|\d+\s*\/\s*\d+|Translate|查看翻譯|翻譯)$/i.test(line));
-    while (lines.length > 0 && trailingCounts.has(lines[lines.length - 1])) {
+    lines = lines.filter((line) => !overlayTexts.has(line));
+    while (lines.length > 0 && trailingCounts.has(noSpace(lines[lines.length - 1]))) {
       lines.pop();
     }
 
@@ -1015,7 +1082,11 @@
   }
 
   function navigateToPostDetail(post) {
-    const container = liveNodeMap.get(post.id);
+    // Multi-column home: clicking the post opens it inside its column and the URL
+    // stays "/", so the detail page (and its replies) is never scraped (#2).
+    // Load the detail page instead.
+    const inColumns = isOnHomeFeed() && getFeedColumns().length > 1;
+    const container = inColumns ? null : liveNodeMap.get(post.id);
     if (container && document.contains(container)) {
       const timeLink = Array.from(container.querySelectorAll('a[href*="/post/"]'))
         .find((a) => isOwnedBy(a, container) && a.querySelector('time'));
