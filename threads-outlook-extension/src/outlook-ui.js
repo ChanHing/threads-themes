@@ -394,6 +394,9 @@
       } else if (e.key === 'ArrowUp' || e.key === 'k') {
         e.preventDefault();
         this.stepSelection(-1);
+      } else if ((e.key === 'o' || e.key === 'Enter') && this.canOpenRepliesFromKey(e)) {
+        e.preventDefault();
+        this.toggleReplies(this.selectedPostId);
       } else if (e.key === ' ' && !this.bossMode && this.selectedPostId) {
         const post = this.getSelectedPost();
         const replies = post ? (this.repliesByPostId.get(post.id) || []) : [];
@@ -407,6 +410,21 @@
           this.toggleRevealMedia(post.id);
         }
       }
+    }
+
+    // o / Enter open the reply thread, as in Gmail. Enter is left alone on a
+    // focused button or link in our UI, so it still activates that control.
+    canOpenRepliesFromKey(e) {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.isComposing) return false;
+      if (this.bossMode || this.activeRail !== 'mail' || !this.selectedPostId) return false;
+      if (!this.feedPosts.has(this.selectedPostId)) return false;
+      // Only focus inside our UI counts: Threads' own detail page focuses its
+      // (hidden) reply box, which the reader can't see or type into.
+      const active = document.activeElement;
+      if (!active || !this.root.contains(active)) return true;
+      if (active.isContentEditable) return false;
+      if (e.key === 'Enter' && active.closest('button, a[href], [role="button"], select, summary')) return false;
+      return true;
     }
 
     ingestScrapedData(scraped) {
@@ -925,6 +943,38 @@
       this.renderModal();
     }
 
+    // Open or close the reply thread of a feed post, like clicking 檢視回覆串.
+    toggleReplies(postId) {
+      const post = this.feedPosts.get(postId);
+      if (!post) return;
+      if (this.expandedRepliesIds.has(postId) && this.repliesByPostId.has(postId)) {
+        this.expandedRepliesIds.delete(postId);
+        if (this.navigatedDetailFromFeed && window.TO_PARSER?.getPostDetailIdFromUrl() === postId) {
+          this.navigatedDetailFromFeed = false;
+          window.TO_PARSER.navigateBackToFeed();
+        }
+        this.renderReadingPane();
+        return;
+      }
+      this.expandedRepliesIds.add(postId);
+      if (window.TO_PARSER?.getPostDetailIdFromUrl() === postId) {
+        window.TO_CONTENT?.forceRescrape();
+        this.renderReadingPane();
+        return;
+      }
+      this.loadingRepliesId = postId;
+      this.navigatedDetailFromFeed = true;
+      this.renderReadingPane();
+      window.TO_PARSER?.navigateToPostDetail(post);
+      setTimeout(() => {
+        if (this.loadingRepliesId === postId) {
+          this.loadingRepliesId = null;
+          window.TO_CONTENT?.forceRescrape();
+          this.renderReadingPane();
+        }
+      }, 4200);
+    }
+
     handleAction(action, el, e) {
       switch (action) {
         case 'toggle-folders':
@@ -1188,38 +1238,9 @@
           }
           break;
         }
-        case 'load-replies': {
-          const postId = el.dataset.postId;
-          const post = this.feedPosts.get(postId);
-          if (!post) return;
-          if (this.expandedRepliesIds.has(postId) && this.repliesByPostId.has(postId)) {
-            this.expandedRepliesIds.delete(postId);
-            if (this.navigatedDetailFromFeed && window.TO_PARSER?.getPostDetailIdFromUrl() === postId) {
-              this.navigatedDetailFromFeed = false;
-              window.TO_PARSER.navigateBackToFeed();
-            }
-            this.renderReadingPane();
-            return;
-          }
-          this.expandedRepliesIds.add(postId);
-          if (window.TO_PARSER?.getPostDetailIdFromUrl() === postId) {
-            window.TO_CONTENT?.forceRescrape();
-            this.renderReadingPane();
-            return;
-          }
-          this.loadingRepliesId = postId;
-          this.navigatedDetailFromFeed = true;
-          this.renderReadingPane();
-          window.TO_PARSER?.navigateToPostDetail(post);
-          setTimeout(() => {
-            if (this.loadingRepliesId === postId) {
-              this.loadingRepliesId = null;
-              window.TO_CONTENT?.forceRescrape();
-              this.renderReadingPane();
-            }
-          }, 4200);
+        case 'load-replies':
+          this.toggleReplies(el.dataset.postId);
           break;
-        }
         case 'filter-author': {
           const author = el.dataset.author;
           this.authorFilter = this.authorFilter === author ? '' : author;
@@ -2656,6 +2677,7 @@
               <div class="to-shortcut-list">
                 <div class="to-shortcut-row"><span>老闆鍵（切換為模擬工作郵件 / 返回）</span><span class="to-kbd">Esc</span></div>
                 <div class="to-shortcut-row"><span>上一封 / 下一封郵件</span><span class="to-kbd">↑ / ↓</span></div>
+                <div class="to-shortcut-row"><span>開啟或收起目前郵件的回覆串</span><span class="to-kbd">O / Enter</span></div>
                 <div class="to-shortcut-row"><span>顯示或隱藏目前郵件的圖片與影片</span><span class="to-kbd">Space</span></div>
                 <div class="to-shortcut-row"><span>燈箱內切換上下張圖片</span><span class="to-kbd">← / →</span></div>
                 <div class="to-shortcut-row"><span>全站開關 Outlook 模式</span><span class="to-kbd">Alt + Shift + O</span></div>
