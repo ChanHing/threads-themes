@@ -1008,22 +1008,7 @@
       actionType === 'repost' ? actions.repostBtn :
       actionType === 'reply' ? actions.replyBtn : null;
 
-    if (!btn) {
-      // Diagnostic: dump every action label inside the card so the real
-      // button text can be seen in DevTools console when this fires.
-      const labels = Array.from(
-        container.querySelectorAll('button, [role="button"], [aria-label]')
-      )
-        .map((b) => (b.getAttribute('aria-label') || b.textContent || '').trim())
-        .filter(Boolean);
-      console.error('[threads-themes] action not found', {
-        postId,
-        actionType,
-        containerFound: Boolean(container),
-        labels
-      });
-      return { ok: false, reason: 'not-found' };
-    }
+    if (!btn) return { ok: false, reason: 'not-found' };
 
     btn.click();
     return { ok: true };
