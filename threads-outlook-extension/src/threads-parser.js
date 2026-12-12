@@ -1078,7 +1078,23 @@
     if (!btn) return { ok: false, reason: 'not-found' };
 
     btn.click();
+    if (actionType === 'repost') confirmRepostMenu();
     return { ok: true };
+  }
+
+  // The repost button only opens Threads' menu (轉發 / 引用 …, or 移除 once
+  // reposted). The menu sits under our UI, so pick its first item ourselves.
+  function confirmRepostMenu() {
+    let tries = 0;
+    const tick = () => {
+      const item = Array.from(document.querySelectorAll('[role="menu"] [role="menuitem"]')).find((m) =>
+        !m.closest('#to-outlook-root') &&
+        /^(Repost|Remove|轉發|转发|移除)$/i.test((m.innerText || m.textContent || '').trim())
+      );
+      if (item) item.click();
+      else if (++tries < 20) setTimeout(tick, 50);
+    };
+    setTimeout(tick, 0);
   }
 
   function navigateToPostDetail(post) {
