@@ -111,52 +111,30 @@
       repostBtn: null
     };
 
-    // Threads sometimes renders action buttons as plain aria-label'd divs
-    // without role="button" — include those or likes/reposts go undetected.
-    const buttons = Array.from(
-      container.querySelectorAll('[role="button"], button, [aria-label]')
-    ).filter((b) => isOwnedBy(b, container));
+    const buttons = Array.from(container.querySelectorAll('[role="button"], button'))
+      .filter((b) => isOwnedBy(b, container));
 
     for (const btn of buttons) {
       const label = getSvgActionLabel(btn);
       if (!label) continue;
       const countText = getButtonNumericText(btn);
 
-      // Threads' zh variants: 讚 / 表示心動 (zh-TW) / 表示心动 (zh-CN);
-      // the count is appended directly (表示心動59).
-      if (/^(Like|Unlike|讚|取消讚|喜歡|收回讚|表示心動|表示心动|取消心動|取消心动|心動|心动)/i.test(label)) {
+      if (/^(Like|Unlike|讚|取消讚|喜歡|收回讚)/i.test(label)) {
         result.likeBtn = btn;
         result.likeCount = countText;
         const svg = btn.querySelector('svg');
         const fill = svg ? getComputedStyle(svg).color : '';
         result.isLiked =
-          /^(Unlike|取消讚|收回讚|取消心動|取消心动)/i.test(label) ||
+          /^(Unlike|取消讚|收回讚)/i.test(label) ||
           /255,\s*(0|48),\s*(52|64)/.test(fill);
-      } else if (/^(Comment|Reply|留言|回覆|回复)/i.test(label)) {
+      } else if (/^(Comment|Reply|留言|回覆)/i.test(label)) {
         result.replyBtn = btn;
         result.replyCount = countText;
-      } else if (/^(Repost|Remove repost|轉發|移除轉發|转发|移除转发)/i.test(label)) {
+      } else if (/^(Repost|Remove repost|轉發|移除轉發)/i.test(label)) {
         result.repostBtn = btn;
         result.repostCount = countText;
       } else if (/^(Share|分享)/i.test(label)) {
         result.shareCount = countText;
-      }
-    }
-
-    // Loose fallback: some renderers nest the action bar inside another
-    // pressable container, so isOwnedBy() filtered the like button out. Scan
-    // the whole card once more without that filter when it's still missing.
-    if (!result.likeBtn) {
-      const loose = Array.from(
-        container.querySelectorAll('button, [role="button"], [aria-label]')
-      );
-      for (const btn of loose) {
-        const label = getSvgActionLabel(btn);
-        if (label && /^(Like|Unlike|讚|取消讚|喜歡|收回讚|表示心動|表示心动|取消心動|取消心动|心動|心动|Heart|Love)/i.test(label)) {
-          result.likeBtn = btn;
-          result.likeCount = getButtonNumericText(btn);
-          break;
-        }
       }
     }
 
@@ -254,23 +232,8 @@
       .filter((img) => isOwnedBy(img, container));
 
     for (const img of imgEls) {
-      // currentSrc is the URL the browser actually picked (srcset resolved);
-      // fall back to the raw attribute when the image hasn't loaded yet.
-      // srcset candidates are usually ordered by width, so the last one is
-      // the sharpest — prefer it over the low-res placeholder currentSrc may
-      // hold before the real load completes.
-      let src = img.currentSrc || img.src || '';
-      const srcset = (img.getAttribute('srcset') || '').trim();
-      if (srcset) {
-        const candidates = srcset
-          .split(',')
-          .map((part) => part.trim().split(/\s+/))
-          .filter((parts) => parts[0]);
-        if (candidates.length) {
-          const best = candidates[candidates.length - 1][0];
-          if (best && !src.startsWith('blob:')) src = best;
-        }
-      }
+      // currentSrc is the URL the browser actually picked from srcset.
+      const src = img.currentSrc || img.src || '';
       if (!src || seenSrc.has(src) || videoThumbSrcs.has(src)) continue;
       if (authorAvatarSrc && src === authorAvatarSrc) continue;
 
@@ -377,7 +340,7 @@
 
   const BLOCK_TAGS = new Set(['DIV', 'P', 'BR', 'LI', 'SECTION', 'ARTICLE', 'BLOCKQUOTE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
 
-  const STRIP_BTN_ARIA_RE = /^(Like|Unlike|Comment|Reply|Repost|Remove repost|Share|Save|Unsave|Bookmark|More|Audio|Mute|Unmute|讚|取消讚|留言|回覆|回复|轉發|移除轉發|转发|移除转发|分享|儲存|已儲存|取消儲存|收藏|更多|翻譯|Translate|See translation|See original|查看翻譯|顯示原文|顯示更多|See more|表示心動|表示心动|取消心動|取消心动|心動|心动)/i;
+  const STRIP_BTN_ARIA_RE = /^(Like|Unlike|Comment|Reply|Repost|Remove repost|Share|Save|Unsave|Bookmark|More|Audio|Mute|Unmute|讚|取消讚|留言|回覆|轉發|分享|儲存|已儲存|取消儲存|收藏|更多|翻譯|Translate|See translation|See original|查看翻譯|顯示原文|顯示更多|See more)/i;
   const STRIP_BTN_TEXT_RE = /^(Translate|翻譯|查看翻譯|顯示原文|儲存|已儲存|取消儲存|收藏|讚|留言|回覆|轉發|分享|更多|Audio is muted|已靜音|Follow|追蹤|Following|追蹤中|AI\s*內容|AI\s*info|\d+\s*\/\s*\d+)$/i;
 
   const ACTION_LABEL_RE = /^(Like|Unlike|Comment|Reply|Repost|Remove repost|Share|讚|取消讚|收回讚|留言|回覆|轉發|移除轉發|分享)/i;
@@ -625,9 +588,9 @@
       (quotedPost ? `Re: ${quotedPost.author}: ${quotedPost.bodyText}` : '') ||
       (media.images.length || media.videos.length ? '（此郵件包含多媒體附件）' : '點擊以檢視完整內容');
 
-    // Register every post (nested replies included) so likes / reposts on
-    // reply cards can find their DOM node too.
-    liveNodeMap.set(postId, container);
+    if (!isNested) {
+      liveNodeMap.set(postId, container);
+    }
 
     return {
       id: postId,
@@ -1056,27 +1019,9 @@
     };
   }
 
-  // liveNodeMap holds DOM references from scrape time; Threads' SPA re-render
-  // detaches them, which silently broke likes/reposts. Re-locate the post card
-  // by its /@user/post/ID link instead of trusting the stale reference.
-  function findPostContainerById(postId) {
-    if (!postId || /[^\w-]/.test(postId)) return null;
-    const anchor = Array.from(document.querySelectorAll(`a[href*="/post/${postId}"]`))
-      .find((a) => !a.closest('#to-outlook-root'));
-    if (!anchor) return null;
-    let el = anchor.parentElement;
-    while (el && el !== document.body) {
-      if (el.dataset?.pressableContainer === 'true') return el;
-      el = el.parentElement;
-    }
-    return null;
-  }
-
   function triggerAction(postId, actionType) {
-    let container = liveNodeMap.get(postId);
-    if (container && !document.contains(container)) container = null;
-    if (!container) container = findPostContainerById(postId);
-    if (!container) return { ok: false, reason: 'detached' };
+    const container = liveNodeMap.get(postId);
+    if (!container || !document.contains(container)) return { ok: false, reason: 'detached' };
 
     const actions = extractActions(container);
     const btn =
@@ -1084,22 +1029,7 @@
       actionType === 'repost' ? actions.repostBtn :
       actionType === 'reply' ? actions.replyBtn : null;
 
-    if (!btn) {
-      // Diagnostic: dump every action label inside the card so the real
-      // button text can be seen in DevTools console when this fires.
-      const labels = Array.from(
-        container.querySelectorAll('button, [role="button"], [aria-label]')
-      )
-        .map((b) => (b.getAttribute('aria-label') || b.textContent || '').trim())
-        .filter(Boolean);
-      console.error('[threads-themes] action not found', {
-        postId,
-        actionType,
-        containerFound: Boolean(container),
-        labels
-      });
-      return { ok: false, reason: 'not-found' };
-    }
+    if (!btn) return { ok: false, reason: 'not-found' };
 
     btn.click();
     return { ok: true };
