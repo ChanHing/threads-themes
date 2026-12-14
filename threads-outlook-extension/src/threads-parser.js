@@ -10,6 +10,7 @@
   const liveNodeMap = new Map();
   const expandRepliesBtnMap = new Map();
   const dmConvNodeMap = new Map();
+  const dmSharedNodeMap = new Map();
   const videoNodeMap = new Map();
 
   function hashColor(str) {
@@ -917,7 +918,7 @@
   }
 
   const DM_UI_NOISE_RE = /^(訊息|私訊|新訊息|搜尋|主要|一般|陌生訊息|要求|已讀|傳送中|傳送|回覆|更多|Messages|New message|Search|Primary|General|Requests|Seen|Sent|Sending|Send|Reply|More|Message\.\.\.|輸入訊息[….]*|發送訊息[….]*|傳送訊息[….]*)$/i;
-  const DM_TIME_LINE_RE = /^(\d{1,2}:\d{2}|(上午|下午)\s*\d{1,2}:\d{2}|(今天|昨天|週[一二三四五六日]).*|(\d{1,2}[月/]\d{1,2}[日]?.*)|\d+\s*[smhdw分小時天週]|剛剛|Just now)$/i;
+  const DM_TIME_LINE_RE = /^(\d{4}年\d{1,2}月\d{1,2}日.*|\d{1,2}:\d{2}|(上午|下午)\s*\d{1,2}:\d{2}|(今天|昨天|週[一二三四五六日]).*|(\d{1,2}[月/]\d{1,2}[日]?.*)|\d+\s*[smhdw分小時天週]|剛剛|Just now)$/i;
 
   function findDmComposer() {
     const els = Array.from(document.querySelectorAll('[role="textbox"][contenteditable="true"], [contenteditable="true"], textarea'))
@@ -940,29 +941,33 @@
       .filter((a) => {
         if (a.closest('#to-outlook-root') || a.closest('[hidden]')) return false;
         const r = a.getBoundingClientRect();
-        return r.width >= 140 && r.height >= 40 && r.height <= 150;
+        return r.width >= 120 && r.height >= 36 && r.height <= 160;
       });
 
-    let items = linkCandidates;
-    if (!items.length) {
-      items = Array.from(document.querySelectorAll('[role="listitem"], [role="row"], [role="button"]'))
-        .filter((el) => {
-          if (el.closest('#to-outlook-root') || el.closest('[hidden]')) return false;
-          if (el.closest('nav')) return false;
-          const r = el.getBoundingClientRect();
-          if (r.left < 36 || r.left > window.innerWidth * 0.48) return false;
-          if (r.width < 160 || r.width > 480 || r.height < 48 || r.height > 130) return false;
-          if (!el.querySelector('img')) return false;
-          const lines = textLinesOf(el);
-          return lines.length >= 1 && lines.length <= 6 && !DM_UI_NOISE_RE.test(lines[0]);
-        });
-      // Drop nested duplicates
-      items = items.filter((el) => !items.some((other) => other !== el && other.contains(el)));
-    }
+    const roleRaw = Array.from(document.querySelectorAll('[role="listitem"], [role="row"], [role="button"], [role="link"]'))
+      .filter((el) => {
+        if (el.closest('#to-outlook-root') || el.closest('[hidden]')) return false;
+        if (el.closest('nav')) return false;
+        const href = el.getAttribute('href') || '';
+        // Skip chat-room header profile links (/@username) when inside a thread
+        if (/^\/@[^/]+\/?$/.test(href)) return false;
+        const r = el.getBoundingClientRect();
+        if (r.left < 0 || r.left > window.innerWidth * 0.65) return false;
+        if (r.width < 140 || r.width > 680 || r.height < 44 || r.height > 160) return false;
+        if (!el.querySelector('img')) return false;
+        const lines = textLinesOf(el);
+        return lines.length >= 2 && lines.length <= 6 && !DM_UI_NOISE_RE.test(lines[0]);
+      });
+    // Prefer leaf conversation rows so an outer wrapper never swallows multiple rows
+    const roleCandidates = roleRaw.filter(
+      (el) => !roleRaw.some((other) => other !== el && el.contains(other))
+    );
+
+    const items = roleCandidates.length > linkCandidates.length ? roleCandidates : linkCandidates;
 
     items.forEach((el, idx) => {
       const href = el.getAttribute('href') || el.querySelector('a[href*="/messages/"], a[href*="/direct/t/"]')?.getAttribute('href') || '';
-      const idMatch = href.match(/\/(?:messages|direct\/t)\/([^/?#]+)/);
+      const idMatch = href.match(/\/(?:messages\/t|messages|direct\/t)\/([^/?#]+)/);
       const lines = textLinesOf(el).filter((l) => l !== '·' && l !== '•');
       const name = lines[0] || `聯絡人 ${idx + 1}`;
       if (DM_UI_NOISE_RE.test(name)) return;
@@ -994,6 +999,7 @@
       dmConvNodeMap.set(id, el);
       list.push({
         id,
+        href,
         name,
         email: `${name.replace(/\s+/g, '.').toLowerCase()}@threads.dm`,
         avatarLetter: (name[0] || 'D').toUpperCase(),
@@ -1010,6 +1016,7 @@
   }
 
   function scrapeMessagesPage() {
+    dmSharedNodeMap.clear();
     const conversations = scrapeDmConversations();
     const activeConv = conversations.find((c) => c.active) || null;
     const composer = findDmComposer();
@@ -1019,7 +1026,8 @@
       let cur = composer.parentElement;
       while (cur && cur !== document.body) {
         const r = cur.getBoundingClientRect();
-        if (r.width >= 300 && r.height >= 300 && r.left >= 180) {
+        if (r.width >= 300 && r.height >= 300) {
+          if (pane && r.width > 920) break;
           // Stop before swallowing the conversation list
           const hasManyConvs = conversations.length >= 2 &&
             conversations.filter((c) => {
@@ -1055,9 +1063,93 @@
         if (found) activeTitle = (found.textContent || '').trim();
       }
 
+      const explicitCardEls = Array.from(
+        pane.querySelectorAll('a[href*="/post/"], a[href*="threads.com/@"], a[href*="threads.net/@"], a[href*="instagram.com/p/"], a[href*="instagram.com/reel/"], [data-pressable-container="true"]')
+      ).filter((el) => {
+        if (composer && (el === composer || composer.contains(el) || el.contains(composer))) return false;
+        const r = el.getBoundingClientRect();
+        if (r.width < 60 || r.height < 36) return false;
+        if (r.top < headerBottom - 6 || r.bottom > compRect.top + 4) return false;
+        return true;
+      });
+      // Threads DM also renders forwarded posts as clickable [role="button"] cards
+      // (with avatar/preview image or multi-line author+body) without an <a href>.
+      const buttonCardEls = Array.from(pane.querySelectorAll('[role="button"]'))
+        .filter((el) => {
+          if (composer && (el === composer || composer.contains(el) || el.contains(composer))) return false;
+          const r = el.getBoundingClientRect();
+          if (r.width < 150 || r.height < 72 || r.width > paneRect.width * 0.92) return false;
+          if (r.top < headerBottom - 6 || r.bottom > compRect.top + 4) return false;
+          const hasMediaChild = Boolean(el.querySelector('img, video'));
+          const lines = textLinesOf(el).filter((l) => !DM_UI_NOISE_RE.test(l));
+          return hasMediaChild && lines.length >= 1;
+        });
+      const sharedCardEls = [...explicitCardEls, ...buttonCardEls];
+      // Keep outermost card per shared post so nested links/text stay grouped together
+      const sharedCards = sharedCardEls.filter(
+        (el) => !sharedCardEls.some((other) => other !== el && other.contains(el))
+      );
+
+      const isInsideSharedCard = (node) => sharedCards.some((c) => c === node || c.contains(node));
+
+      const rawItems = [];
+      const seenImgSrcs = new Set();
+
+      sharedCards.forEach((card, idx) => {
+        const r = card.getBoundingClientRect();
+        const centerX = (r.left + r.right) / 2;
+        const isMine = centerX > paneRect.left + paneRect.width * 0.52;
+        const linkEl = card.tagName === 'A'
+          ? card
+          : card.querySelector('a[href*="/post/"], a[href*="threads.com/@"], a[href*="threads.net/@"], a[href*="instagram.com/"]');
+        const rawHref = linkEl?.getAttribute('href') || '';
+        let url = rawHref;
+        try {
+          if (rawHref) url = new URL(rawHref, location.origin).href;
+        } catch (_) {}
+        const postMatch = rawHref.match(/\/@([^/]+)\/post\/([A-Za-z0-9_-]+)/);
+        const lines = textLinesOf(card).filter((l) => !DM_UI_NOISE_RE.test(l));
+        const author = postMatch?.[1] || lines[0] || '';
+        const bodyLines = lines[0] === author ? lines.slice(1) : lines;
+        const cardImgs = [];
+        card.querySelectorAll('img').forEach((im) => {
+          const ir = im.getBoundingClientRect();
+          if (!im.src || seenImgSrcs.has(im.src)) return;
+          if (ir.width >= 48 || ir.height >= 48) {
+            seenImgSrcs.add(im.src);
+            cardImgs.push({ src: im.src, alt: im.alt || '' });
+          }
+        });
+        card.querySelectorAll('video').forEach((v) => {
+          if (v.poster && !seenImgSrcs.has(v.poster)) {
+            seenImgSrcs.add(v.poster);
+            cardImgs.push({ src: v.poster, alt: '影片縮圖' });
+          }
+        });
+        if (!url && !bodyLines.length && !cardImgs.length) return;
+        const cardId = `dm-card-${idx}`;
+        dmSharedNodeMap.set(cardId, card);
+        rawItems.push({
+          top: r.top,
+          id: cardId,
+          text: '',
+          images: [],
+          sharedPost: {
+            cardId,
+            author,
+            url,
+            text: bodyLines.join('\n').trim(),
+            images: cardImgs
+          },
+          isMine,
+          timeLabel: ''
+        });
+      });
+
       const rawBlocks = Array.from(pane.querySelectorAll('[role="row"], [dir="auto"]'))
         .filter((el) => {
           if (composer && (el === composer || composer.contains(el) || el.contains(composer))) return false;
+          if (isInsideSharedCard(el)) return false;
           const r = el.getBoundingClientRect();
           if (r.width < 8 || r.height < 12) return false;
           if (r.top < headerBottom - 6 || r.bottom > compRect.top + 4) return false;
@@ -1072,16 +1164,19 @@
         return !rawBlocks.some((other) => other !== el && el.contains(other));
       });
 
-      let currentTime = '';
+      const timeMarkers = [];
       const seenMsgKeys = new Set();
       leafBlocks.forEach((el, idx) => {
         const text = (el.innerText || el.textContent || '').trim();
         const imgs = Array.from(el.querySelectorAll('img'))
           .filter((im) => {
             const ir = im.getBoundingClientRect();
-            return im.src && (ir.width >= 48 || ir.height >= 48);
+            return im.src && !seenImgSrcs.has(im.src) && (ir.width >= 48 || ir.height >= 48);
           })
-          .map((im) => ({ src: im.src, alt: im.alt || '' }));
+          .map((im) => {
+            seenImgSrcs.add(im.src);
+            return { src: im.src, alt: im.alt || '' };
+          });
 
         if (!text && !imgs.length) return;
         if (text && DM_UI_NOISE_RE.test(text) && !imgs.length) return;
@@ -1092,7 +1187,7 @@
 
         if (text && DM_TIME_LINE_RE.test(text) && !imgs.length && text.length <= 28) {
           if (isCentered && !/^\d+\s*[smhdw分小時天週]$/.test(text)) {
-            currentTime = text;
+            timeMarkers.push({ top: r.top, label: text });
           }
           return;
         }
@@ -1103,14 +1198,55 @@
         if (seenMsgKeys.has(key)) return;
         seenMsgKeys.add(key);
 
-        messages.push({
+        rawItems.push({
+          top: r.top,
           id: `dm-msg-${idx}`,
           text,
           images: imgs,
+          sharedPost: null,
           isMine,
-          timeLabel: currentTime
+          timeLabel: ''
         });
       });
+
+      // Capture standalone image/video bubbles not nested inside [dir="auto"] or shared cards
+      Array.from(pane.querySelectorAll('img')).forEach((im, idx) => {
+        if (!im.src || seenImgSrcs.has(im.src)) return;
+        if (composer && composer.contains(im)) return;
+        if (isInsideSharedCard(im)) return;
+        const r = im.getBoundingClientRect();
+        if (r.width < 64 || r.height < 64) return;
+        if (r.top < headerBottom - 6 || r.bottom > compRect.top + 4) return;
+        seenImgSrcs.add(im.src);
+        const centerX = (r.left + r.right) / 2;
+        rawItems.push({
+          top: r.top,
+          id: `dm-img-${idx}`,
+          text: '',
+          images: [{ src: im.src, alt: im.alt || '' }],
+          sharedPost: null,
+          isMine: centerX > paneRect.left + paneRect.width * 0.52,
+          timeLabel: ''
+        });
+      });
+
+      rawItems.sort((a, b) => a.top - b.top);
+      timeMarkers.sort((a, b) => a.top - b.top);
+      for (const item of rawItems) {
+        let label = '';
+        for (const tm of timeMarkers) {
+          if (tm.top <= item.top + 4) label = tm.label;
+          else break;
+        }
+        messages.push({
+          id: item.id,
+          text: item.text,
+          images: item.images,
+          sharedPost: item.sharedPost,
+          isMine: item.isMine,
+          timeLabel: label
+        });
+      }
     }
 
     return {
@@ -1123,11 +1259,33 @@
     };
   }
 
-  function openDmConversation(convId) {
+  function openDmConversation(convId, href) {
     const el = dmConvNodeMap.get(convId);
-    if (!el || !document.contains(el)) return false;
-    el.click();
-    return true;
+    if (el && document.contains(el)) {
+      el.click();
+      return true;
+    }
+    if (href && /^\/(messages|direct\/t)\//i.test(href)) {
+      const link = document.querySelector(`a[href="${CSS.escape(href)}"]`);
+      if (link && !link.closest('#to-outlook-root')) {
+        link.click();
+        return true;
+      }
+      if (/^https?:$/i.test(location.protocol)) {
+        location.href = href;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function openDmSharedCard(cardId) {
+    const el = dmSharedNodeMap.get(cardId);
+    if (el && document.contains(el)) {
+      el.click();
+      return true;
+    }
+    return false;
   }
 
   function findDmFileInput() {
@@ -1564,6 +1722,7 @@
     openSidebarItem,
     followSidebarSuggestion,
     openDmConversation,
+    openDmSharedCard,
     sendDmMessage,
     triggerDmFilePicker,
     attachDmFiles,

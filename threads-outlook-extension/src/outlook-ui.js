@@ -190,6 +190,13 @@
       this.inMessagesView = false;
       this.rawMessagesMode = false;
       this.dmConversations = [];
+      try {
+        const cachedDm = sessionStorage.getItem('to-dm-convs-cache');
+        if (cachedDm) {
+          const parsed = JSON.parse(cachedDm);
+          if (Array.isArray(parsed)) this.dmConversations = parsed;
+        }
+      } catch (_) {}
       this.dmActiveConvId = '';
       this.dmActiveTitle = '';
       this.dmMessages = [];
@@ -461,10 +468,24 @@
       this.lastScrapedMode = scraped.mode;
 
       if (scraped.mode === 'messages') {
+        const incomingConvs = scraped.conversations || [];
+        // Keep previously discovered conversations if Threads collapses the sidebar
+        // into a single-column thread view.
+        const mergedConvs = incomingConvs.length > 0 || !this.dmConversations.length
+          ? (incomingConvs.length < this.dmConversations.length && incomingConvs.length <= 1
+              ? this.dmConversations.map((c) => {
+                  const hit = incomingConvs.find((n) => n.id === c.id || n.name === c.name);
+                  return hit ? { ...c, ...hit } : { ...c, active: false };
+                })
+              : incomingConvs)
+          : this.dmConversations;
         const prevConvsSig = JSON.stringify(this.dmConversations);
-        const nextConvsSig = JSON.stringify(scraped.conversations || []);
+        const nextConvsSig = JSON.stringify(mergedConvs);
         if (prevConvsSig !== nextConvsSig) {
-          this.dmConversations = scraped.conversations || [];
+          this.dmConversations = mergedConvs;
+          try {
+            sessionStorage.setItem('to-dm-convs-cache', JSON.stringify(mergedConvs));
+          } catch (_) {}
           listChanged = true;
         }
         const prevMsgsSig = JSON.stringify({
@@ -1130,7 +1151,9 @@
           this.dropdown = null;
           this.renderAll();
           window.TO_CONTENT?.syncMessagesView?.(false);
-          if (!window.TO_PARSER?.isMessagesPage?.()) {
+          // Always navigate to /messages root when clicking the folder so Threads
+          // mounts the full conversation list (even if currently inside a single thread).
+          if (!/^\/messages\/?$/i.test(location.pathname)) {
             window.TO_PARSER?.navigateToMessages();
           }
           setTimeout(() => window.TO_CONTENT?.forceRescrape(), 350);
@@ -1144,11 +1167,29 @@
           this.dmPendingFiles = [];
           const conv = this.dmConversations.find((c) => c.id === dmId);
           if (conv) this.dmActiveTitle = conv.name;
-          window.TO_PARSER?.openDmConversation(dmId);
+          const opened = window.TO_PARSER?.openDmConversation(dmId, conv?.href);
+          if (!opened) {
+            // Single-column view unmounted the list; navigate back to /messages root to reload
+            window.TO_PARSER?.navigateToMessages();
+            this.showToast('正在載入對話清單，請再點一次對象');
+          }
           this.renderMailList();
           this.renderReadingPane();
           setTimeout(() => window.TO_CONTENT?.forceRescrape(), 350);
           setTimeout(() => window.TO_CONTENT?.forceRescrape(), 1000);
+          break;
+        }
+        case 'open-dm-shared': {
+          const cardId = el.dataset.cardId;
+          if (!cardId) break;
+          const ok = window.TO_PARSER?.openDmSharedCard(cardId);
+          if (ok) {
+            this.showToast('正在開啟原貼文…');
+            setTimeout(() => window.TO_CONTENT?.forceRescrape(), 500);
+            setTimeout(() => window.TO_CONTENT?.forceRescrape(), 1400);
+          } else {
+            this.showToast('找不到原貼文卡片，請重新同步或切換原版私訊');
+          }
           break;
         }
         case 'attach-dm': {
@@ -2142,7 +2183,7 @@
 
         const recipient = escapeHtml(this.settings.recipientName || '目前使用者');
         const dmRevealKey = `dm:${this.dmActiveConvId || 'default'}`;
-        const hasImages = this.dmMessages.some((m) => m.images?.length);
+        const hasImages = this.dmMessages.some((m) => m.images?.length || m.sharedPost?.images?.length);
         const blurClass = isRevealed ? '' : `blurred ${this.settings.hoverPeek ? 'hover-peek' : ''}`;
 
         const messagesHtml = !this.dmMessages.length ? `
@@ -2157,6 +2198,29 @@
               ${m.timeLabel ? `<span class="to-dm-msg-time">${escapeHtml(m.timeLabel)}</span>` : ''}
             </div>
             ${m.text ? `<div class="to-dm-msg-text">${linkifyText(m.text)}</div>` : ''}
+            ${m.sharedPost ? `
+              <div class="to-quoted-card" style="margin-top:6px">
+                <div class="to-quoted-meta" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                  <span>轉寄貼文${m.sharedPost.author ? ` · <strong>${escapeHtml(m.sharedPost.author)}</strong>` : ''}</span>
+                  ${m.sharedPost.url
+                    ? `<a href="${escapeHtml(m.sharedPost.url)}" target="_blank" rel="noopener noreferrer">開啟原貼文 ↗</a>`
+                    : (m.sharedPost.cardId ? `<button type="button" class="to-outline-btn" style="height:22px;font-size:11px" data-action="open-dm-shared" data-card-id="${escapeHtml(m.sharedPost.cardId)}">開啟原貼文</button>` : '')
+                  }
+                </div>
+                ${m.sharedPost.text ? `<div class="to-dm-msg-text">${linkifyText(m.sharedPost.text)}</div>` : ''}
+                ${m.sharedPost.images?.length ? `
+                  <div class="to-media-grid" style="margin-top:8px">
+                    ${m.sharedPost.images.map((img) => `
+                      <div class="to-media-item ${blurClass}"
+                           data-action="toggle-reveal-media"
+                           data-post-id="${escapeHtml(dmRevealKey)}">
+                        <img src="${escapeHtml(img.src)}" alt="${escapeHtml(img.alt)}" loading="lazy" />
+                      </div>
+                    `).join('')}
+                  </div>
+                ` : ''}
+              </div>
+            ` : ''}
             ${m.images?.length ? `
               <div class="to-media-grid" style="margin-top:8px">
                 ${m.images.map((img) => `
