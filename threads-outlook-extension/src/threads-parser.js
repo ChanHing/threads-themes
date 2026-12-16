@@ -12,6 +12,19 @@
   const dmConvNodeMap = new Map();
   const dmSharedNodeMap = new Map();
   const videoNodeMap = new Map();
+  // Decoded images Threads has already loaded. Threads unmounts posts that
+  // scroll away; the detached <img> still holds its pixels, so the reading
+  // pane can paint them without requesting the URL again.
+  const loadedImageMap = new Map();
+  const LOADED_IMAGE_LIMIT = 300;
+
+  function parseHttpUrl(value, base) {
+    try {
+      const url = new URL(value, base);
+      if (url.protocol === 'https:' || url.protocol === 'http:') return url;
+    } catch (_) {}
+    return null;
+  }
 
   function hashColor(str) {
     let h = 0;
@@ -189,7 +202,6 @@
     for (let idx = 0; idx < videoEls.length; idx++) {
       const v = videoEls[idx];
       const rawSrc = v.currentSrc || v.src || v.querySelector('source')?.src || '';
-      const isBlob = /^blob:/i.test(rawSrc);
       const vRect = v.getBoundingClientRect();
       const hasBox = vRect.width > 20 && vRect.height > 20;
       if (hasBox) videoRects.push(vRect);
@@ -198,23 +210,18 @@
       const wrapper = v.closest('[role="button"]') || v.parentElement?.parentElement || v.parentElement;
       if (wrapper && container.contains(wrapper)) {
         wrapper.querySelectorAll('img').forEach((im) => {
-          if (im.src) {
-            videoThumbSrcs.add(im.src);
-            if (!poster) poster = im.src;
+          const src = im.currentSrc || im.src;
+          if (src) {
+            videoThumbSrcs.add(src);
+            if (!poster) poster = src;
           }
         });
       }
 
-      // Threads streams videos via MSE (MediaSource) behind blob: URLs.
-      // Copying a blob: URL onto a new <video> element always fails (revoked or
-      // already attached to Threads' own <video>), producing failed blob: requests
-      // with "Provisional headers are shown". Keep a reference to the live <video>
-      // and mirror its frames via captureStream() instead.
-      const playableSrc = isBlob ? '' : rawSrc;
-      const isLiveStream = isBlob || !playableSrc;
+      // Reuse the original video for both direct sources and MSE streams.
       const videoKey = `${isNested ? 'q:' : ''}${postId}:v:${idx}`;
 
-      if (playableSrc || isBlob || poster || hasBox) {
+      if (rawSrc || poster || hasBox) {
         videoNodeMap.set(videoKey, {
           video: v,
           container,
@@ -222,10 +229,9 @@
           postId: isNested ? '' : postId
         });
         videos.push({
-          src: playableSrc,
+          src: rawSrc,
           poster,
-          videoKey,
-          isLiveStream
+          videoKey
         });
       }
     }
@@ -234,7 +240,7 @@
       .filter((img) => isOwnedBy(img, container));
 
     for (const img of imgEls) {
-      const src = img.src || '';
+      const src = img.currentSrc || img.src || '';
       if (!src || seenSrc.has(src) || videoThumbSrcs.has(src)) continue;
       if (authorAvatarSrc && src === authorAvatarSrc) continue;
 
@@ -288,7 +294,7 @@
       if (href.includes('threads.com/@') || href.includes('threads.net/@')) continue;
 
       const imgEl = a.querySelector('img');
-      let thumb = imgEl?.src || '';
+      let thumb = imgEl?.currentSrc || imgEl?.src || '';
       if (!thumb) {
         const bgNode = Array.from(a.querySelectorAll('[style*="background-image"]'))[0];
         const m = bgNode?.style?.backgroundImage?.match(/url\(["']?([^"')]+)["']?\)/);
@@ -301,35 +307,24 @@
       const isCardLike = hasPreviewImg || lines.length >= 2;
       if (!isCardLike) continue;
 
-      let displayUrl = href;
-      try {
-        const u = new URL(href);
-        if (u.hostname === 'l.threads.com' && u.searchParams.get('u')) {
-          displayUrl = u.searchParams.get('u');
-        }
-      } catch (_) {
-        // Keep original href
-      }
+      const outerUrl = parseHttpUrl(href);
+      if (!outerUrl) continue;
+      const target = outerUrl.hostname === 'l.threads.com' ? outerUrl.searchParams.get('u') : null;
+      const destination = target === null ? outerUrl : parseHttpUrl(target);
+      if (!destination) continue;
+      const displayUrl = destination.href;
 
       if (seen.has(displayUrl)) continue;
       seen.add(displayUrl);
 
-      let fallbackDomain = displayUrl;
-      try {
-        fallbackDomain = new URL(displayUrl).hostname.replace(/^www\./, '');
-      } catch (_) {
-        // Keep displayUrl
-      }
-
       const firstLooksDomain = lines[0] && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(lines[0]);
-      const domain = firstLooksDomain ? lines[0] : fallbackDomain;
       const contentLines = firstLooksDomain ? lines.slice(1) : lines;
       const title = contentLines[0] || displayUrl;
       const subtitle = contentLines.slice(1).join(' · ');
 
       cards.push({
         url: displayUrl,
-        domain,
+        domain: destination.host,
         title,
         subtitle,
         thumb
@@ -516,8 +511,15 @@
     const timeEl = timeLink?.querySelector('time') ||
       Array.from(container.querySelectorAll('time')).find((t) => isOwnedBy(t, container));
 
-    const postHref = timeLink?.getAttribute('href') || '';
-    const postMatch = postHref.match(/\/@([^/]+)\/post\/([A-Za-z0-9_-]+)/);
+    const baseOrigin = /^https?:$/i.test(location.protocol)
+      ? location.origin
+      : 'https://www.threads.com';
+    const href = timeLink?.getAttribute('href');
+    const postUrl = href ? parseHttpUrl(href, baseOrigin) : null;
+    const postMatch = postUrl?.origin === baseOrigin && !postUrl.username && !postUrl.password
+      ? postUrl.pathname.match(/^\/@([^/]+)\/post\/([A-Za-z0-9_-]+)\/?$/)
+      : null;
+    const postHref = postMatch ? href : '';
 
     const authorLink = ownedLinks.find((a) => {
       const h = a.getAttribute('href') || '';
@@ -532,12 +534,7 @@
     if (author === 'unknown' && !postMatch) return null;
 
     const postId = postMatch?.[2] || `post-${author}-${(container.innerText || '').slice(0, 32).replace(/\W+/g, '')}`;
-    const baseOrigin = /^https?:$/i.test(location.protocol)
-      ? location.origin
-      : 'https://www.threads.com';
-    const fullUrl = postHref
-      ? new URL(postHref, baseOrigin).href
-      : `${baseOrigin}/@${author}`;
+    const fullUrl = postMatch ? postUrl.href : `${baseOrigin}/@${encodeURIComponent(author)}`;
 
     const avatarImg = ownedLinks
       .filter((a) => /^\/@[^/]+\/?$/.test(a.getAttribute('href') || ''))
@@ -1401,7 +1398,26 @@
     return true;
   }
 
+  function rememberLoadedImages() {
+    for (const img of document.images) {
+      if (!img.complete || !img.naturalWidth || img.closest('#to-outlook-root')) continue;
+      if (img.naturalWidth < 44 && img.naturalHeight < 44) continue;
+      const src = img.currentSrc || img.src;
+      if (!src || loadedImageMap.get(src) === img) continue;
+      loadedImageMap.delete(src);
+      loadedImageMap.set(src, img);
+    }
+    while (loadedImageMap.size > LOADED_IMAGE_LIMIT) {
+      loadedImageMap.delete(loadedImageMap.keys().next().value);
+    }
+  }
+
+  function getLoadedImages() {
+    return Array.from(loadedImageMap.values());
+  }
+
   function scrapePage() {
+    rememberLoadedImages();
     if (isMessagesPage()) {
       return scrapeMessagesPage();
     }
@@ -1531,7 +1547,7 @@
     const container = inColumns ? null : liveNodeMap.get(post.id);
     if (container && document.contains(container)) {
       const timeLink = Array.from(container.querySelectorAll('a[href*="/post/"]'))
-        .find((a) => isOwnedBy(a, container) && a.querySelector('time'));
+        .find((a) => a.href === post.url && isOwnedBy(a, container) && a.querySelector('time'));
       if (timeLink) {
         timeLink.click();
         return true;
@@ -1732,6 +1748,7 @@
     sendDmMessage,
     triggerDmFilePicker,
     attachDmFiles,
-    getLiveVideo
+    getLiveVideo,
+    getLoadedImages
   };
 })();
