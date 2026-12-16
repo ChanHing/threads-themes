@@ -12,6 +12,11 @@
   const dmConvNodeMap = new Map();
   const dmSharedNodeMap = new Map();
   const videoNodeMap = new Map();
+  // Decoded images Threads has already loaded. Threads unmounts posts that
+  // scroll away; the detached <img> still holds its pixels, so the reading
+  // pane can paint them without requesting the URL again.
+  const loadedImageMap = new Map();
+  const LOADED_IMAGE_LIMIT = 300;
 
   function parseHttpUrl(value, base) {
     try {
@@ -1393,7 +1398,26 @@
     return true;
   }
 
+  function rememberLoadedImages() {
+    for (const img of document.images) {
+      if (!img.complete || !img.naturalWidth || img.closest('#to-outlook-root')) continue;
+      if (img.naturalWidth < 44 && img.naturalHeight < 44) continue;
+      const src = img.currentSrc || img.src;
+      if (!src || loadedImageMap.get(src) === img) continue;
+      loadedImageMap.delete(src);
+      loadedImageMap.set(src, img);
+    }
+    while (loadedImageMap.size > LOADED_IMAGE_LIMIT) {
+      loadedImageMap.delete(loadedImageMap.keys().next().value);
+    }
+  }
+
+  function getLoadedImages() {
+    return Array.from(loadedImageMap.values());
+  }
+
   function scrapePage() {
+    rememberLoadedImages();
     if (isMessagesPage()) {
       return scrapeMessagesPage();
     }
@@ -1724,6 +1748,7 @@
     sendDmMessage,
     triggerDmFilePicker,
     attachDmFiles,
-    getLiveVideo
+    getLiveVideo,
+    getLoadedImages
   };
 })();

@@ -87,7 +87,12 @@
     return container.querySelectorAll('canvas[data-media-source]:not([hidden])');
   }
 
-  function paintMediaCanvases(container, images = document.images, previews = []) {
+  // Images Threads still shows, plus ones it has since unmounted from the feed.
+  function loadedImages() {
+    return [...(window.TO_PARSER?.getLoadedImages?.() || []), ...document.images];
+  }
+
+  function paintMediaCanvases(container, images = loadedImages(), previews = []) {
     const pending = container?.querySelectorAll('canvas[data-media-source][hidden]');
     if (!pending?.length) return;
     // Copy decoded pixels. Setting a second image's src can issue a fresh request.
@@ -2256,7 +2261,8 @@
                       <div class="to-media-item ${blurClass}"
                            data-action="toggle-reveal-media"
                            data-post-id="${escapeHtml(dmRevealKey)}">
-                        <img src="${escapeHtml(img.src)}" alt="${escapeHtml(img.alt)}" loading="lazy" />
+                        ${mediaCanvas(img.src, img.alt || '圖片附件')}
+                        <span class="to-media-unavailable">圖片未載入，請切換原版私訊</span>
                       </div>
                     `).join('')}
                   </div>
@@ -2269,7 +2275,8 @@
                   <div class="to-media-item ${blurClass}"
                        data-action="toggle-reveal-media"
                        data-post-id="${escapeHtml(dmRevealKey)}">
-                    <img src="${escapeHtml(img.src)}" alt="${escapeHtml(img.alt)}" loading="lazy" />
+                    ${mediaCanvas(img.src, img.alt || '圖片附件')}
+                    <span class="to-media-unavailable">圖片未載入，請切換原版私訊</span>
                   </div>
                 `).join('')}
               </div>
@@ -2293,9 +2300,11 @@
             imgBtn.textContent = isRevealed ? '隱藏圖片' : '顯示圖片';
           }
           const dmScroll = existingCard.querySelector('.to-dm-scroll');
+          const dmPreviews = dmScroll ? paintedMedia(dmScroll) : [];
           if (dmScroll && setHtml(dmScroll, messagesHtml)) {
             dmScroll.scrollTop = dmScroll.scrollHeight;
           }
+          paintMediaCanvases(dmScroll, loadedImages(), dmPreviews);
           const attachBar = existingCard.querySelector('#to-dm-attach-bar');
           if (attachBar) {
             attachBar.style.display = attachHtml ? 'flex' : 'none';
@@ -2338,6 +2347,7 @@
         `;
 
         const dmScroll = pane.querySelector('.to-dm-scroll');
+        paintMediaCanvases(dmScroll);
         if (dmScroll) dmScroll.scrollTop = dmScroll.scrollHeight;
 
         const nextInput = pane.querySelector('#to-dm-reply-input');
@@ -2574,7 +2584,7 @@
             : null;
           setHtml(slot, this.renderRepliesHtml(replies, isLoadingReplies, isRevealed, post.id));
           this.resumeLiveVideoAfterRender(session, slot);
-          paintMediaCanvases(slot, document.images, previews);
+          paintMediaCanvases(slot, loadedImages(), previews);
         }
         if (scrollEl) scrollEl.scrollTop = prevTop;
         return;
@@ -2725,7 +2735,7 @@
         </div>
       `;
 
-      paintMediaCanvases(pane, document.images, previews);
+      paintMediaCanvases(pane, loadedImages(), previews);
       const nextReadingScrollEl = pane.querySelector('.to-reading-scroll');
       if (nextReadingScrollEl && prevReadingScrollTop > 0) {
         nextReadingScrollEl.scrollTop = prevReadingScrollTop;
@@ -3197,7 +3207,7 @@
             </div>
           </div>
         `;
-        paintMediaCanvases(slot, document.images, paintedMedia(this.root));
+        paintMediaCanvases(slot, loadedImages(), paintedMedia(this.root));
         return;
       }
 
