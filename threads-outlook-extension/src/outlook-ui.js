@@ -2318,6 +2318,9 @@
             );
             if (!files.length) return;
             e.preventDefault();
+            // Threads listens for paste on the document and would attach the
+            // same files a second time.
+            e.stopPropagation();
             const ok = window.TO_PARSER?.attachDmFiles(files);
             if (ok) {
               this.dmPendingFiles = files.map((f, i) => f.name || `剪貼簿圖片_${i + 1}.png`);

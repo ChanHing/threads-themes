@@ -990,8 +990,11 @@
       const firstTextEl = el.querySelector('span, div');
       const fw = firstTextEl ? Number(getComputedStyle(firstTextEl).fontWeight) || 400 : 400;
       const unread = aria.includes('unread') || aria.includes('未讀') || fw >= 650;
+      // Links end with "/" but the URL may not (/messages/t/<id>).
+      const hrefPath = href.split('?')[0].replace(/\/+$/, '');
+      const curPath = location.pathname.replace(/\/+$/, '');
       const active = Boolean(
-        (href && location.pathname.startsWith(href.split('?')[0])) ||
+        (hrefPath && (curPath === hrefPath || curPath.startsWith(`${hrefPath}/`))) ||
         el.getAttribute('aria-current') === 'page' ||
         el.getAttribute('aria-selected') === 'true'
       );
@@ -1028,13 +1031,12 @@
         const r = cur.getBoundingClientRect();
         if (r.width >= 300 && r.height >= 300) {
           if (pane && r.width > 920) break;
-          // Stop before swallowing the conversation list
-          const hasManyConvs = conversations.length >= 2 &&
-            conversations.filter((c) => {
-              const node = dmConvNodeMap.get(c.id);
-              return node && cur.contains(node);
-            }).length >= 2;
-          if (hasManyConvs) break;
+          // Stop before swallowing the conversation list (even a one-item list).
+          const hasConv = conversations.some((c) => {
+            const node = dmConvNodeMap.get(c.id);
+            return node && cur.contains(node);
+          });
+          if (hasConv) break;
           pane = cur;
         }
         cur = cur.parentElement;
@@ -1110,7 +1112,11 @@
         const postMatch = rawHref.match(/\/@([^/]+)\/post\/([A-Za-z0-9_-]+)/);
         const lines = textLinesOf(card).filter((l) => !DM_UI_NOISE_RE.test(l));
         const author = postMatch?.[1] || lines[0] || '';
-        const bodyLines = lines[0] === author ? lines.slice(1) : lines;
+        // Drop the relative time ("13小時") and the like / reply / repost counts.
+        const bodyLines = (lines[0] === author ? lines.slice(1) : lines).filter((l) =>
+          !/^[\d,.]+\s*[萬万KkMm]?$/.test(l) &&
+          !/^\d+\s*(秒|分鐘?|小時|天|週|[smhdw])$/.test(l)
+        );
         const cardImgs = [];
         card.querySelectorAll('img').forEach((im) => {
           const ir = im.getBoundingClientRect();
